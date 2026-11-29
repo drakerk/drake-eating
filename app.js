@@ -416,6 +416,9 @@ function guessCategory(r) {
   for (const i of r.ingredients || []) for (const c of ['Chicken', 'Seafood', 'Beef', 'Pork']) if (RX[c].test(i.name || '')) return c;
   return 'Other';
 }
+const LOW_CARB = 20; // net carbs per serving, under this counts as low carb
+const netCarbs = (r) => (r.macros ? Math.max(0, (+r.macros.c || 0) - (+r.macros.fiber || 0)) : null);
+const isLowCarb = (r) => { const n = netCarbs(r); return n != null && n < LOW_CARB; };
 const catOf = (r) => (CATS.includes(r.category) ? r.category : guessCategory(r));
 
 function vRecipes() {
@@ -423,10 +426,12 @@ function vRecipes() {
   let rs = db.recipes.slice().sort((a, b) => (b.created || 0) - (a.created || 0));
   if (q) rs = rs.filter((r) => (r.title + ' ' + (r.ingredients || []).map((i) => i.name).join(' ')).toLowerCase().includes(q));
   if (state.gfOnly) rs = rs.filter((r) => recipeGF(r) === 'gf');
+  const lcCount = rs.filter(isLowCarb).length;
+  if (state.lowCarb) rs = rs.filter(isLowCarb);
   const counts = {}; rs.forEach((r) => { const c = catOf(r); counts[c] = (counts[c] || 0) + 1; });
   if (state.cat && !counts[state.cat]) state.cat = '';
   if (state.cat) rs = rs.filter((r) => catOf(r) === state.cat);
-  const chips = `<div class="cats">${[['', 'All', Object.values(counts).reduce((a, b) => a + b, 0)], ...CATS.filter((c) => counts[c]).map((c) => [c, c, counts[c]])]
+  const chips = `<div class="cats"><button class="lc ${state.lowCarb ? 'on' : ''}" onclick="K.lowCarb()">Low carb <span>${lcCount}</span></button><i class="sep"></i>${[['', 'All', Object.values(counts).reduce((a, b) => a + b, 0)], ...CATS.filter((c) => counts[c]).map((c) => [c, c, counts[c]])]
     .map(([v, n, k]) => `<button class="${state.cat === v ? 'on' : ''}" onclick="K.cat('${v}')">${esc(n)} <span>${k}</span></button>`).join('')}</div>`;
   const list = state.cat || q
     ? rs.map(rCard).join('')
@@ -448,7 +453,7 @@ const rCard = (r) => `
   <button class="rcard swipe-row" onclick="K.openRecipe('${r.id}')">
     <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}</div>
     <div class="grow"><h3>${esc(r.title)}</h3>
-      <div class="meta">${r.macros?.cal ? `<span>${r.macros.cal | 0} cal</span><span>${r0(r.macros.p)}g protein</span>` : '<span>No macros yet</span>'}${r.time ? `<span>${esc(r.time)}</span>` : ''}${gfChip(r)}</div>
+      <div class="meta">${r.macros?.cal ? `<span>${r.macros.cal | 0} cal</span><span>${r0(r.macros.p)}g protein</span>` : '<span>No macros yet</span>'}${r.time ? `<span>${esc(r.time)}</span>` : ''}${isLowCarb(r) ? '<span class="chip lc">Low carb</span>' : ''}${gfChip(r)}</div>
     </div>
   </button></div>`;
 
@@ -805,6 +810,7 @@ const K = window.K = {
   rq(v) { state.recipeQ = v; const el = $('#rlist'); const html = vRecipes(); const tmp = document.createElement('div'); tmp.innerHTML = html; const nl = tmp.querySelector('#rlist'); if (el && nl) el.innerHTML = nl.innerHTML; },
   gfOnly() { state.gfOnly = !state.gfOnly; render(); },
   cat(c) { state.cat = c; render(); window.scrollTo(0, 0); },
+  lowCarb() { state.lowCarb = !state.lowCarb; render(); window.scrollTo(0, 0); },
   addRecipe() { addRecipeSheet(); },
   importLink() {
     openSheet('From a link', `
@@ -1036,7 +1042,7 @@ function recipeSheet(id, mult = 1, keep) {
   const m = r.macros, gfs = recipeGF(r);
   const flagged = r.ingredients.filter((i) => (i.gluten || glutenCheck(i.name)) !== 'no');
   openSheet('', `
-    <div class="rhead"><div class="chips"><span class="chip">${esc(catOf(r))}</span>${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
+    <div class="rhead"><div class="chips"><span class="chip">${esc(catOf(r))}</span>${isLowCarb(r) ? `<span class="chip lc">Low carb · ${r0(netCarbs(r))}g net</span>` : ''}${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
       <h2>${esc(r.title)}</h2>
       ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
     </div>

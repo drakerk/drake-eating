@@ -255,3 +255,8 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.5; }
 .cats button.on span { color: var(--ink-3); }
 .cat-h { margin-top: 22px; margin-bottom: 0; }
 .cat-h .small { color: var(--ink-3); letter-spacing: 0; }
+
+.chip.lc { background: #E4ECF3; color: #3F6E8C; }
+.cats .lc.on { background: #3F6E8C; border-color: #3F6E8C; color: #fff; }
+.cats .lc.on span { color: #CFE0EC; }
+.cats .sep { flex: none; width: 1px; background: var(--line); margin: 4px 2px; }
