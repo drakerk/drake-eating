@@ -15,7 +15,7 @@ const defaults = () => ({
   settings: {
     apiKey: '', model: 'claude-sonnet-5-5',
     targets: { cal: 2000, p: 150, c: 150, f: 70 },
-    fastHours: 18, gf: true, showNet: true,
+    fastHours: 18, gf: true, showNet: true, usdaKey: '', proxy: '',
   },
 });
 let db;
@@ -91,7 +91,9 @@ function parseIngLine(line) {
   name = name.replace(/^of\s+/i, '').trim();
   return { qty, unit, name, aisle: guessAisle(name), gluten: glutenCheck(name) };
 }
-const ingText = (i, mult = 1) => [fmtQty(i.qty != null ? i.qty * mult : null), i.unit, i.name].filter(Boolean).join(' ');
+const PLURAL = { cup: 'cups', clove: 'cloves', can: 'cans', slice: 'slices', stick: 'sticks', head: 'heads', bunch: 'bunches', jar: 'jars', bag: 'bags' };
+const unitLabel = (u, q) => (q != null && q > 1 && PLURAL[u]) ? PLURAL[u] : (u || '');
+const ingText = (i, mult = 1) => { const q = i.qty != null ? i.qty * mult : null; return [fmtQty(q), unitLabel(i.unit, q), i.name].filter(Boolean).join(' '); };
 
 // gluten
 const GF_SAFE = /(gluten[- ]?free|\bgf\b|almond flour|coconut flour|rice flour|tapioca|cassava|arrowroot|corn ?starch|corn tortilla|tamari|coconut aminos|potato starch|chickpea flour|buckwheat|quinoa|rice noodle|rice paper)/i;
@@ -304,7 +306,7 @@ function addFoodSheet(mode = 'search') {
   const inp = $('#af-q'); if (inp) setTimeout(() => inp.focus(), 250);
 }
 function afBody(mode) {
-  const lock = `<div class="note">This one uses Claude. Add your API key in <b>Settings</b> to turn it on.</div>`;
+  const lock = `<div class="note">This one needs the optional Claude key in <b>Settings</b>. For now, the <b>Foods</b> tab covers packaged items and some chain restaurants.</div>`;
   if (mode === 'search') return `
     <form class="search" onsubmit="K.offSearch(event)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
     <input id="af-q" class="input" placeholder="Search packaged foods (e.g. Quest bar)" enterkeyhint="search"></form>
@@ -376,7 +378,7 @@ const rCard = (r) => `
   </button>`;
 
 function addRecipeSheet() {
-  const lockCls = hasKey() ? '' : 'locked';
+  const lockCls = '';
   openSheet('Add a recipe', `
     <div class="add-grid">
       <button class="add-tile ${lockCls}" onclick="K.importLink()"><b>From a link</b><span>Any recipe website</span></button>
@@ -384,7 +386,7 @@ function addRecipeSheet() {
       <button class="add-tile ${lockCls}" onclick="K.importText()"><b>Paste text</b><span>Copied from anywhere</span></button>
       <button class="add-tile" onclick="K.editRecipe()"><b>Type it in</b><span>Write your own</span></button>
     </div>
-    ${hasKey() ? '' : `<div class="note" style="margin-top:14px">Link, screenshot and paste import use Claude. Add your API key in <b>Settings</b> to turn them on.</div>`}`);
+    <p class="small muted" style="margin-top:14px">${hasKey() ? 'Imports use Claude for the best results.' : 'Free mode: you get a draft to check over before saving.'}</p>`);
 }
 function needKey() { if (hasKey()) return false; closeSheet(); go('settings'); toast('Add your API key first'); return true; }
 
@@ -411,6 +413,171 @@ function normalizeRecipe(o) {
     macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
     source: o.source || '', notes: o.notes || '', created: o.created || Date.now(),
   };
+}
+
+// ---------- FREE (no API key) importers ----------
+const decode = (s) => { const t = document.createElement('textarea'); t.innerHTML = String(s ?? ''); return t.value.replace(/\s+/g, ' ').trim(); };
+const isoDur = (s) => {
+  const m = String(s || '').match(/P(?:\d+D)?T?(?:(\d+)H)?(?:(\d+)M)?/i); if (!m || (!m[1] && !m[2])) return '';
+  const h = +m[1] || 0, mi = +m[2] || 0; return h ? `${h} hr${mi ? ' ' + mi + ' min' : ''}` : `${mi} min`;
+};
+const numOf = (s) => { const m = String(s ?? '').replace(',', '.').match(/[\d.]+/); return m ? parseFloat(m[0]) : null; };
+
+// Turn loose recipe text (OCR or pasted) into a draft recipe.
+function parseRecipeText(raw) {
+  let lines = String(raw).replace(/\r/g, '').replace(/\b(\d[\d\/ ½¼¾⅓⅔]*\s*)(?:Ib|1b|ib)(s?)\b/g, '$1lb$2').replace(/\b0z\b/g, 'oz').split('\n').map((l) => l.replace(/[|_~]+/g, ' ').replace(/\s+/g, ' ').trim()).filter((l) => l.length > 1);
+  const ingH = /^(ingredients?|you(?:'ll)? need|what you need)\b[:\s]*$/i;
+  const stepH = /^(instructions?|directions?|method|steps|preparation|how to make( it)?|to make)\b[:\s]*$/i;
+  const qtyStart = /^[-•*▢□o]?\s*([\d½¼¾⅓⅔⅛]|one |two |three |a |an |half )/i;
+  const unitWord = /\b(cups?|tbsp|tsp|tablespoons?|teaspoons?|oz|ounces?|lbs?|pounds?|grams?|g|kg|ml|cloves?|cans?|pinch|slices?|sticks?|packages?|bunch|heads?)\b/i;
+  const looksIng = (l) => l.length < 80 && (qtyStart.test(l) || (unitWord.test(l) && l.split(' ').length < 9)) && !/[.!?]$/.test(l.replace(/\b(oz|lb|tsp|tbsp)\.$/i, ''));
+  let servings = null;
+  for (const l of lines) { const m = l.match(/(serves|servings?|yield|makes)\D{0,12}(\d+)/i); if (m) { servings = +m[2]; break; } }
+  const iI = lines.findIndex((l) => ingH.test(l)), iS = lines.findIndex((l) => stepH.test(l));
+  let ings = [], steps = [], title = '';
+  const isMeta = (l) => /(serves|servings|yield|prep|cook|total|time|minutes|print|pin|rate|jump to|comments?|calories|nutrition)/i.test(l) || /^\d+$/.test(l);
+  if (iI >= 0) {
+    const end = iS > iI ? iS : lines.length;
+    ings = lines.slice(iI + 1, end);
+    steps = iS > iI ? lines.slice(iS + 1) : [];
+    if (iS < 0) { const k = ings.findIndex((l, j) => j > 0 && !looksIng(l) && l.length > 40); if (k > 0) { steps = ings.slice(k); ings = ings.slice(0, k); } }
+    title = lines.slice(0, iI).find((l) => !isMeta(l) && l.length >= 3 && l.length <= 80) || '';
+  } else {
+    title = lines.find((l) => !looksIng(l) && !isMeta(l) && l.length <= 80) || '';
+    for (const l of lines) { if (l === title) continue; if (looksIng(l)) ings.push(l); else if (l.length > 20 && !isMeta(l)) steps.push(l); }
+  }
+  // glue OCR-wrapped lines back together
+  const glueIng = []; for (const l of ings) { if (isMeta(l) && !qtyStart.test(l)) continue; if (glueIng.length && /^[a-z(]/.test(l) && !qtyStart.test(l)) glueIng[glueIng.length - 1] += ' ' + l; else glueIng.push(l); }
+  const glueStep = []; for (let l of steps) {
+    l = l.replace(/^(step\s*)?\d+[.):]?\s+/i, '');
+    if (stepH.test(l) || /^(notes?|nutrition)\b/i.test(l)) break;
+    if (glueStep.length && !/[.!?:]$/.test(glueStep[glueStep.length - 1])) glueStep[glueStep.length - 1] += ' ' + l; else glueStep.push(l);
+  }
+  return normalizeRecipe({
+    title: title.replace(/[:\-–]+$/, '') || 'Untitled', servings: servings || 2, time: '',
+    ingredients: glueIng.map(parseIngLine).filter(Boolean), steps: glueStep, macros: null,
+  });
+}
+
+// schema.org Recipe from a web page (most recipe sites publish this)
+function recipeFromHtml(html, url) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const found = [];
+  const walk = (o) => {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    const t = [].concat(o['@type'] || []);
+    if (t.some((x) => /recipe/i.test(x))) found.push(o);
+    if (o['@graph']) walk(o['@graph']);
+    if (o.mainEntity) walk(o.mainEntity);
+  };
+  doc.querySelectorAll('script[type="application/ld+json"]').forEach((s) => { try { walk(JSON.parse(s.textContent)); } catch {} });
+  const j = found[0];
+  if (!j) {
+    doc.querySelectorAll('script,style,nav,header,footer,aside').forEach((n) => n.remove());
+    const text = (doc.body?.innerText || doc.body?.textContent || '').replace(/\n{2,}/g, '\n');
+    const r = parseRecipeText(text); r.source = url;
+    if (!r.ingredients.length) throw new Error("Couldn't find a recipe on that page. Try a screenshot instead.");
+    r.notes = 'Read from the page text — double-check it.'; return r;
+  }
+  const steps = [];
+  const addSteps = (x) => {
+    if (!x) return;
+    if (typeof x === 'string') return x.split(/\n+/).forEach((s) => s.trim() && steps.push(decode(s)));
+    if (Array.isArray(x)) return x.forEach(addSteps);
+    if (x.itemListElement) return addSteps(x.itemListElement);
+    if (x.text) steps.push(decode(x.text)); else if (x.name) steps.push(decode(x.name));
+  };
+  addSteps(j.recipeInstructions);
+  const y = [].concat(j.recipeYield || [])[0];
+  const n = j.nutrition || {};
+  const macros = n.calories ? { cal: numOf(n.calories), p: numOf(n.proteinContent) || 0, c: numOf(n.carbohydrateContent) || 0, f: numOf(n.fatContent) || 0, fiber: numOf(n.fiberContent) || 0 } : null;
+  return normalizeRecipe({
+    title: decode(j.name), servings: numOf(y) || 2, time: isoDur(j.totalTime || j.cookTime),
+    ingredients: [].concat(j.recipeIngredient || j.ingredients || []).map((s) => parseIngLine(decode(s))).filter(Boolean),
+    steps, macros, source: url, notes: macros ? "Macros are the site's own numbers." : '',
+  });
+}
+const PROXIES = [
+  (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+  (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+  (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+];
+async function fetchPage(url) {
+  const list = db.settings.proxy ? [(u) => db.settings.proxy + encodeURIComponent(u), ...PROXIES] : PROXIES;
+  for (const p of list) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+      const res = await fetch(p(url), { signal: ctl.signal }); clearTimeout(t);
+      if (res.ok) { const html = await res.text(); if (html.length > 500) return html; }
+    } catch {}
+  }
+  throw new Error("Couldn't open that page. Some sites block this — try a screenshot instead.");
+}
+
+// on-device text recognition (bundled, nothing uploaded)
+let ocrLib;
+function loadOCR() {
+  return ocrLib ||= new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'ocr/tesseract.min.js'; s.onload = () => res(window.Tesseract); s.onerror = () => rej(new Error("Couldn't load the text reader.")); document.head.appendChild(s); });
+}
+async function ocrImages(urls, onProgress) {
+  const T = await loadOCR();
+  const base = new URL('ocr/', location.href).href;
+  let page = 0;
+  const w = await T.createWorker('eng', 1, {
+    workerPath: base + 'worker.min.js', corePath: base + 'core', langPath: base + 'lang', gzip: true,
+    logger: (m) => { if (m.status === 'recognizing text') onProgress?.((page + m.progress) / urls.length); },
+  });
+  const out = [];
+  for (; page < urls.length; page++) { const { data } = await w.recognize(urls[page]); out.push(data.text); }
+  await w.terminate();
+  return out.join('\n');
+}
+
+// USDA FoodData Central macro estimate (free)
+const SKIP_ING = /^(salt|kosher salt|sea salt|black pepper|pepper|salt and pepper|water|ice|cooking spray|.*to taste)$/i;
+const GRAMS = { g: 1, kg: 1000, oz: 28.35, lb: 453.6 };
+const VOL = { cup: 1, tbsp: 1 / 16, tsp: 1 / 48, ml: 1 / 240, l: 1000 / 240 };
+const cleanQuery = (n) => n.toLowerCase().replace(/\(.*?\)/g, '').replace(/,.*$/, '').replace(/\b(fresh(ly)?|large|small|medium|chopped|diced|minced|sliced|shredded|grated|boneless|skinless|optional|divided|packed|softened|melted|room temperature|to taste|finely|roughly|thinly|ground black)\b/g, '').replace(/\s+/g, ' ').trim();
+async function usdaFood(q) {
+  const key = db.settings.usdaKey || 'DEMO_KEY';
+  for (const dt of ['SR Legacy', 'Foundation', 'Survey (FNDDS)']) {
+    const r = await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${key}&query=${encodeURIComponent(q)}&dataType=${encodeURIComponent(dt)}&pageSize=1`);
+    if (r.status === 429) throw new Error('USDA limit reached — add your free USDA key in Settings.');
+    if (!r.ok) continue;
+    const f = (await r.json()).foods?.[0]; if (f) return f;
+  }
+  return null;
+}
+function gramsFor(ing, food) {
+  const q = ing.qty ?? 1, u = ing.unit;
+  if (GRAMS[u]) return q * GRAMS[u];
+  if (u === 'pinch' || u === 'dash') return 0;
+  const ms = (food.foodMeasures || []).map((m) => ({ t: (m.disseminationText || '').toLowerCase(), g: m.gramWeight, n: numOf(m.disseminationText) || 1 })).filter((m) => m.g);
+  const per = (rx) => { const m = ms.find((x) => rx.test(x.t)); return m ? m.g / m.n : null; };
+  if (VOL[u] != null) {
+    const cup = per(/\bcup/) ?? (per(/\btbsp|tablespoon/) != null ? per(/\btbsp|tablespoon/) * 16 : null) ?? (per(/\btsp|teaspoon/) != null ? per(/\btsp|teaspoon/) * 48 : null);
+    return q * VOL[u] * (cup ?? 240);
+  }
+  if (u === 'can') return q * (per(/\bcan\b/) ?? 400);
+  if (u) { const g = per(new RegExp('\\b' + u)); if (g) return q * g; }
+  const g = per(/\bmedium\b/) ?? per(/\blarge\b/) ?? per(/\bwhole\b|\bitem\b|\beach\b/) ?? ms.find((m) => !/\b(oz|lb|g)\b/.test(m.t))?.g;
+  return q * (g ?? 100);
+}
+async function usdaEstimate(r, onProgress) {
+  const tot = { cal: 0, p: 0, c: 0, f: 0, fiber: 0 }, missed = [];
+  const ings = r.ingredients.filter((i) => !SKIP_ING.test(cleanQuery(i.name)));
+  let done = 0;
+  for (const i of ings) {
+    const food = await usdaFood(cleanQuery(i.name));
+    onProgress?.(++done / ings.length);
+    if (!food) { missed.push(i.name); continue; }
+    const v = (ids) => (food.foodNutrients || []).find((n) => ids.includes(n.nutrientId))?.value || 0;
+    const k = gramsFor(i, food) / 100;
+    tot.cal += v([1008, 2047, 2048]) * k; tot.p += v([1003]) * k; tot.c += v([1005]) * k; tot.f += v([1004]) * k; tot.fiber += v([1079]) * k;
+  }
+  const s = r.servings || 1;
+  return { macros: { cal: r0(tot.cal / s), p: r1(tot.p / s), c: r1(tot.c / s), f: r1(tot.f / s), fiber: r1(tot.fiber / s) }, missed };
 }
 
 let shotFiles = [];
@@ -517,18 +684,23 @@ const K = window.K = {
   gfOnly() { state.gfOnly = !state.gfOnly; render(); },
   addRecipe() { addRecipeSheet(); },
   importLink() {
-    if (needKey()) return;
     openSheet('From a link', `
       <form onsubmit="K.doLink(event)"><input id="imp-url" class="input" type="url" placeholder="https://…" required autofocus>
       <button class="btn block" style="margin-top:10px">Import</button></form><div id="imp-body"></div>`);
   },
-  doLink(ev) {
+  async doLink(ev) {
     ev.preventDefault(); const u = $('#imp-url').value.trim();
+    if (!hasKey()) {
+      const body = $('#imp-body'); body.innerHTML = loading('Opening the page…');
+      try { editRecipeSheet(recipeFromHtml(await fetchPage(u), u), true); }
+      catch (e) { body.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+      return;
+    }
     runImport(`Fetch this page and extract the recipe from it: ${u}\nUse the page's own ingredient list and steps. Put the URL in "source".`,
       [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 3 }], 'Reading the recipe…');
   },
   importShots() {
-    if (needKey()) return; shotFiles = [];
+    shotFiles = [];
     openSheet('From screenshots', `
       <label class="drop">Tap to choose photos or screenshots<br><span class="small">Several pages of one recipe is fine</span>
       <input type="file" accept="image/*" multiple onchange="K.pickShots(this.files)"></label>
@@ -538,23 +710,37 @@ const K = window.K = {
   },
   async pickShots(files) {
     shotFiles = [];
-    for (const f of [...files].slice(0, 6)) shotFiles.push(await shrinkImage(f));
+    for (const f of [...files].slice(0, 6)) shotFiles.push(await shrinkImage(f, hasKey() ? 1600 : 2400));
     $('#imp-prev').innerHTML = shotFiles.map((s) => `<img src="${s.url}" alt="">`).join('');
     $('#imp-go').disabled = !shotFiles.length;
   },
-  doShots() {
+  async doShots() {
     if (!shotFiles.length) return;
+    if (!hasKey()) {
+      const body = $('#imp-body'); $('#imp-go').disabled = true;
+      body.innerHTML = loading('Reading text on your phone…');
+      try {
+        const text = await ocrImages(shotFiles.map((s) => s.url), (p) => { const el = body.querySelector('.loading'); if (el) el.lastChild.textContent = `Reading text… ${Math.round(p * 100)}%`; });
+        const r = parseRecipeText(text);
+        if (!r.ingredients.length && !r.steps.length) throw new Error("Couldn't find recipe text in those images.");
+        r.notes = 'Read from screenshots — double-check amounts.';
+        editRecipeSheet(r, true);
+      } catch (e) { body.innerHTML = `<div class="note">${esc(e.message)}</div>`; $('#imp-go').disabled = false; }
+      return;
+    }
     const content = [...shotFiles.map((s) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s.data } })),
       { type: 'text', text: 'These images show one recipe (screenshots, photos or cookbook pages, in order). Extract it.' }];
     runImport(content, null, 'Reading your screenshots…');
   },
   importText() {
-    if (needKey()) return;
     openSheet('Paste text', `
       <form onsubmit="K.doText(event)"><textarea id="imp-txt" class="input" style="min-height:200px" placeholder="Paste the recipe here" required></textarea>
       <button class="btn block" style="margin-top:10px">Import</button></form><div id="imp-body"></div>`);
   },
-  doText(ev) { ev.preventDefault(); runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
+  doText(ev) {
+    ev.preventDefault();
+    if (!hasKey()) { const r = parseRecipeText($('#imp-txt').value); if (!r.ingredients.length && !r.steps.length) return toast("Couldn't find a recipe in that text"); return editRecipeSheet(r, true); }
+    runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
 
   openRecipe(id, mult) { recipeSheet(id, mult); },
   scale(id, d) { const r = db.recipes.find((x) => x.id === id); curServ = Math.max(1, curServ + d); recipeSheet(id, curServ / r.servings, true); },
@@ -575,18 +761,29 @@ const K = window.K = {
       macros: hasM ? { cal: num('cal') || 0, p: num('p') || 0, c: num('c') || 0, f: num('f') || 0, fiber: num('fiber') || 0 } : null,
       source: f.get('source'), created: prev.created || Date.now(),
     };
+    if (!hasM) r.macroNote = '';
+    else if (prev.macros && ['cal', 'p', 'c', 'f'].some((k) => +prev.macros[k] !== +r.macros[k])) r.macroNote = 'Edited by you';
     const i = db.recipes.findIndex((x) => x.id === r.id);
     if (i >= 0) db.recipes[i] = r; else db.recipes.push(r);
     pending = null; save(); toast('Saved'); if (tab !== 'recipes') go('recipes'); else render();
     recipeSheet(r.id);
   },
   async estimate(id) {
-    const r = db.recipes.find((x) => x.id === id); if (!r || needKey()) return;
+    const r = db.recipes.find((x) => x.id === id); if (!r) return;
     const btn = $('#est-btn'); if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Estimating'; }
+    if (!hasKey()) {
+      try {
+        if (!r.ingredients.length) throw new Error('Add ingredients first.');
+        const { macros, missed } = await usdaEstimate(r, (p) => { if (btn) btn.innerHTML = `<span class="spinner"></span> Looking up ingredients ${Math.round(p * 100)}%`; });
+        r.macros = macros; r.macroNote = 'Estimated from USDA data' + (missed.length ? ` · not found: ${missed.join(', ')}` : '') + '. Edit to fine-tune.';
+        save(); render(); recipeSheet(id);
+      } catch (e) { toast(e.message.includes('fetch') ? "Couldn't reach USDA — try again" : e.message); if (btn) { btn.disabled = false; btn.textContent = 'Estimate macros'; } }
+      return;
+    }
     try {
       const txt = await claude(`Estimate nutrition PER SERVING for this recipe (${r.servings} servings) using standard USDA-style values.\nIngredients:\n${r.ingredients.map((i) => '- ' + ingText(i)).join('\n')}\nRespond with ONLY JSON: {"cal":number,"p":number,"c":number,"f":number,"fiber":number}`, { max: 500 });
       const m = parseJSON(txt);
-      r.macros = { cal: r0(m.cal), p: r1(m.p), c: r1(m.c), f: r1(m.f), fiber: r1(m.fiber) }; save(); render(); recipeSheet(id);
+      r.macros = { cal: r0(m.cal), p: r1(m.p), c: r1(m.c), f: r1(m.f), fiber: r1(m.fiber) }; r.macroNote = 'Estimated by Claude.'; save(); render(); recipeSheet(id);
     } catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Estimate macros'; } }
   },
   delRecipe(id) {
@@ -689,9 +886,9 @@ function recipeSheet(id, mult = 1, keep) {
       ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
     </div>
     ${m ? `<div class="mstrip"><div><b>${r0(m.cal)}</b><span>cal</span></div><div><b>${r0(m.p)}g</b><span>protein</span></div><div><b>${r0(m.c)}g</b><span>carbs${m.fiber ? ` · ${r0(Math.max(0, m.c - m.fiber))} net` : ''}</span></div><div><b>${r0(m.f)}g</b><span>fat</span></div></div>
-      <p class="small muted" style="margin:-8px 0 0">Per serving${r.servings > 1 ? ` · makes ${r.servings}` : ''}</p>`
-      : `<div class="note" style="margin:16px 0">No macros yet. ${hasKey() ? '' : 'Add them by editing, or add an API key to estimate automatically.'}</div>
-         ${hasKey() ? `<button class="btn block" id="est-btn" onclick="K.estimate('${r.id}')">Estimate macros</button>` : ''}`}
+      <p class="small muted" style="margin:-8px 0 0">Per serving${r.servings > 1 ? ` · makes ${r.servings}` : ''}${r.macroNote ? ' · ' + esc(r.macroNote) : ''} <button class="link small" id="est-btn" onclick="K.estimate('${r.id}')">Re-estimate</button></p>`
+      : `<div class="note" style="margin:16px 0 10px">No macros yet. Estimate them from the ingredients, or type them in with Edit.</div>
+         <button class="btn block" id="est-btn" onclick="K.estimate('${r.id}')">Estimate macros</button>`}
     <div class="actions">
       <button class="btn" onclick="K.logRecipe('${r.id}')">Log a serving</button>
       <button class="btn ghost" onclick="K.toList('${r.id}', ${mult})">Add to list</button>
@@ -703,7 +900,7 @@ function recipeSheet(id, mult = 1, keep) {
     </div>
     <ul class="ing">${r.ingredients.map((i) => {
       const g = db.settings.gf ? (i.gluten || glutenCheck(i.name)) : 'no';
-      return `<li class="${g !== 'no' ? 'flag' : ''}"><span class="q">${esc([fmtQty(i.qty != null ? i.qty * mult : null), i.unit].filter(Boolean).join(' '))}</span>
+      return `<li class="${g !== 'no' ? 'flag' : ''}"><span class="q">${esc([fmtQty(i.qty != null ? i.qty * mult : null), unitLabel(i.unit, i.qty != null ? i.qty * mult : null)].filter(Boolean).join(' '))}</span>
         <span class="n">${esc(i.name)}${g !== 'no' ? `<span class="swap">${g === 'yes' ? 'Contains gluten' : 'May contain gluten'}${i.swap ? ' — try ' + esc(i.swap) : ''}</span>` : ''}</span></li>`;
     }).join('')}</ul>
     ${db.settings.gf && gfs === 'gf' && r.ingredients.length ? `<div class="note ok">No gluten ingredients spotted. Still check labels on packaged items.</div>` : ''}
@@ -730,7 +927,7 @@ function editRecipeSheet(r, fromImport) {
       </div>
       <label class="field"><span>Ingredients — one per line</span><textarea name="ing" class="input" style="min-height:170px" placeholder="1 lb chicken thighs&#10;2 tbsp olive oil&#10;3 cloves garlic">${esc(r.ingredients.map((i) => ingText(i)).join('\n'))}</textarea></label>
       <label class="field"><span>Steps — one per line</span><textarea name="steps" class="input" placeholder="Season the chicken…">${esc(r.steps.join('\n'))}</textarea></label>
-      <span class="small muted">Macros per serving${hasKey() ? ' — leave blank and tap Estimate after saving' : ''}</span>
+      <span class="small muted">Macros per serving — leave blank and tap Estimate after saving</span>
       <div class="grid4" style="margin-top:6px">
         <label class="field"><span>Cal</span><input name="cal" class="input" inputmode="decimal" value="${m.cal ?? ''}"></label>
         <label class="field"><span>Protein</span><input name="p" class="input" inputmode="decimal" value="${m.p ?? ''}"></label>
@@ -789,7 +986,7 @@ function vList() {
   const open = db.list.filter((x) => !x.done), done = db.list.filter((x) => x.done);
   const row = (i) => `<div class="li ${i.done ? 'done' : ''}"><button class="ck" onclick="K.check('${i.id}')" aria-label="Check"></button>
     <div class="tx">${esc(i.name)}${i.from?.length ? `<span class="from">${esc(i.from.join(', '))}</span>` : ''}</div>
-    <span class="q">${esc([fmtQty(i.qty), i.unit].filter(Boolean).join(' '))}</span></div>`;
+    <span class="q">${esc([fmtQty(i.qty), unitLabel(i.unit, i.qty)].filter(Boolean).join(' '))}</span></div>`;
   return `
   <form class="addrow" onsubmit="K.listAdd(event)"><input id="li-new" class="input" placeholder="Add an item (e.g. 2 lb ground turkey)" enterkeyhint="done"><button class="btn">Add</button></form>
   ${!db.list.length ? `<div class="empty"><h3>Nothing to buy</h3><p>Open a recipe and tap <b>Add to list</b>, or plan your week and add it all at once.</p></div>` : ''}
@@ -813,14 +1010,18 @@ function vSettings() {
   <label class="field" style="margin-top:10px"><span>Fasting schedule</span>
     <select class="input" onchange="K.set('fastHours', this.value)">${[12, 14, 16, 18, 20].map((h) => `<option value="${h}" ${+s.fastHours === h ? 'selected' : ''}>${h}:${24 - h}</option>`).join('')}</select></label>
 
-  <div class="label">Claude (smart import)</div>
-  <p class="small muted" style="margin-top:0">Turns on link and screenshot import, restaurant lookups and macro estimates. Get a key at console.anthropic.com → API Keys. It's stored only on this device.</p>
+  <div class="label">Claude (optional upgrade)</div>
+  <p class="small muted" style="margin-top:0">Not required. Adds restaurant lookups and "describe what I ate", and makes link, screenshot and macro results more accurate. Get a key at console.anthropic.com → API Keys. It's stored only on this device.</p>
   ${s.apiKey ? `<div class="row"><span class="grow" style="font-family:ui-monospace,monospace;font-size:14px">${esc(masked)}</span><button class="btn sm ghost" id="test-btn" onclick="K.testKey()">Test</button><button class="btn sm ghost" onclick="document.getElementById('key').value='';K.saveKey()">Remove</button></div><input id="key" type="hidden" value="">`
     : `<div class="row"><input id="key" class="input grow" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="btn" onclick="K.saveKey()">Save</button></div>`}
   <label class="field" style="margin-top:12px"><span>Model</span>
     <select class="input" onchange="K.set('model', this.value)">
       ${[['claude-sonnet-5-5', 'Sonnet 5.5 — recommended'], ['claude-haiku-5-5', 'Haiku 5.5 — cheapest'], ['claude-opus-5-5', 'Opus 5.5 — most accurate']].map(([v, n]) => `<option value="${v}" ${s.model === v ? 'selected' : ''}>${n}</option>`).join('')}
     </select></label>
+
+  <div class="label">Free lookups</div>
+  <p class="small muted" style="margin-top:0">Macro estimates without Claude use USDA's free food database. It works out of the box with a shared demo key (limited lookups per hour). For more, get your own free key at api.data.gov/signup and paste it here.</p>
+  <label class="field"><span>USDA key (optional)</span><input class="input" value="${esc(s.usdaKey || '')}" placeholder="DEMO_KEY" autocomplete="off" onchange="K.set('usdaKey', this.value.trim())"></label>
 
   <div class="label">Your data</div>
   <p class="small muted" style="margin-top:0">Everything is saved on this phone. Export a backup now and then, or to move to a new device.</p>
