@@ -102,7 +102,7 @@ const UNITS = {
   tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp', t: 'tsp', oz: 'oz', ounce: 'oz', ounces: 'oz', lb: 'lb', lbs: 'lb',
   pound: 'lb', pounds: 'lb', g: 'g', gram: 'g', grams: 'g', kg: 'kg', ml: 'ml', l: 'l', liter: 'l', clove: 'clove',
   cloves: 'clove', can: 'can', cans: 'can', pinch: 'pinch', dash: 'dash', slice: 'slice', slices: 'slice',
-  package: 'pkg', pkg: 'pkg', bunch: 'bunch', head: 'head', stick: 'stick', sticks: 'stick', jar: 'jar', bag: 'bag',
+  gallon: 'gallon', gallons: 'gallon', gal: 'gallon', quart: 'quart', quarts: 'quart', qt: 'quart', dozen: 'dozen', doz: 'dozen', box: 'box', boxes: 'box', bottle: 'bottle', bottles: 'bottle', package: 'pkg', pkg: 'pkg', bunch: 'bunch', head: 'head', stick: 'stick', sticks: 'stick', jar: 'jar', bag: 'bag',
 };
 function parseIngLine(line) {
   line = line.replace(/^[-•*\s]+/, '').trim();
@@ -146,22 +146,32 @@ const gfChip = (r) => {
 };
 
 // aisles
-const AISLES = ['Produce', 'Meat & Seafood', 'Dairy & Eggs', 'Bakery', 'Pantry', 'Spices', 'Canned & Jarred', 'Frozen', 'Snacks', 'Drinks', 'Other'];
+// Store-walk order. Rules are checked top to bottom; the first match wins.
+const AISLES = ['Produce', 'Bakery', 'Meat & Seafood', 'Deli & Refrigerated', 'Dairy & Eggs', 'Frozen', 'Pantry', 'Canned & Jarred', 'Spices', 'Snacks', 'Drinks', 'Health & Beauty', 'Household', 'Other'];
 const AISLE_RX = [
-  ['Canned & Jarred', /(broth|stock\b|bouillon|tomato paste|tomato sauce|crushed tomato|diced tomato|canned|coconut milk)/i],
-  ['Produce', /(lettuce|spinach|kale|arugula|tomato|onion|garlic|shallot|potato|carrot|celery|pepper(?!corn)|jalape|cucumber|zucchini|squash|broccoli|cauliflower|cabbage|mushroom|avocado|lemon|lime|orange|apple|banana|berr|grape|mango|pineapple|cilantro|parsley|basil|mint|dill|rosemary|thyme|ginger|scallion|green onion|leek|asparagus|green bean|corn on|herb|fruit|sweet potato|radish|beet|pear|peach)/i],
-  ['Meat & Seafood', /(chicken|beef|steak|pork|bacon|sausage|turkey|lamb|ground|salmon|shrimp|tuna steak|cod|fish|tilapia|scallop|crab|ham|prosciutto|chorizo|brisket|ribs)/i],
-  ['Dairy & Eggs', /(milk|cream|butter|cheese|cheddar|parmesan|mozzarella|feta|yogurt|egg|sour cream|half and half|ghee|cottage|ricotta|cream cheese)/i],
-  ['Bakery', /(bread|bun|roll|bagel|tortilla|pita|naan|croissant)/i],
-  ['Spices', /(salt|pepper|paprika|cumin|chili powder|oregano|cinnamon|nutmeg|turmeric|curry|cayenne|garlic powder|onion powder|seasoning|bay lea|spice|vanilla extract|red pepper flakes|italian seasoning)/i],
-  ['Canned & Jarred', /(canned|can of|beans|tomato paste|tomato sauce|crushed tomato|diced tomato|broth|stock|salsa|pickle|olives|coconut milk|jar)/i],
-  ['Frozen', /(frozen|ice cream)/i],
-  ['Drinks', /(juice|soda|coffee|tea|wine|beer|sparkling|water)/i],
-  ['Snacks', /(chips|crackers|nuts|almonds|cashew|pecan|walnut|peanut|popcorn|jerky|bar\b)/i],
-  ['Pantry', /(flour|sugar|oil|vinegar|rice|pasta|noodle|oat|quinoa|honey|syrup|sauce|soy|tamari|aminos|mustard|ketchup|mayo|baking|yeast|cornstarch|cocoa|chocolate|peanut butter|lentil|stevia|monk fruit|sweetener|breadcrumb|panko)/i],
+  ['Frozen', /\b(frozen|ice cream|popsicles?|frozen fruit|tater tots|hash browns?|pizza rolls?)\b/i],
+  ['Household', /\b(paper towels?|toilet paper|trash bags?|garbage bags?|dish soap|dishwasher|detergent|laundry|aluminum foil|tin foil|plastic wrap|parchment|zip ?lock|ziploc|sandwich bags|freezer bags|sponges?|cleaner|bleach|napkins|paper plates|light ?bulbs?|batteries)\b/i],
+  ['Health & Beauty', /\b(protein powder|whey|creatine|vitamins?|supplements?|fish oil|electrolytes?|toothpaste|toothbrush|deodorant|shampoo|conditioner|body wash|lotion|razors?|floss|ibuprofen|tylenol|advil|band-?aids?|sunscreen)\b/i],
+  ['Spices', /\b(salt|black pepper|peppercorns?|paprika|cumin|chili powder|chilli powder|oregano|cinnamon|nutmeg|turmeric|curry powder|cayenne|garlic powder|onion powder|seasoning|bay lea(f|ves)|spices?|vanilla extract|extract|red pepper flakes|chilli flakes|chili flakes|italian herbs|mixed herbs|dried (basil|thyme|rosemary|parsley|dill|oregano)|garam masala|coriander|ground ginger|bouillon|rub)\b/i],
+  ['Snacks', /\b(chips|tortilla chips|tortilla strips|crackers|pretzels|popcorn|jerky|protein bars?|granola bars?|rice cakes|trail mix|nuts|almonds|cashews|pecans|walnuts|pistachios|peanuts|cookies|candy|chocolate bar)\b/i],
+  ['Drinks', /\b(juice|soda|pop|coke|diet coke|sprite|pepsi|coffee|cold brew|tea|wine|beer|seltzer|sparkling water|la croix|water bottles?|bottled water|energy drinks?|celsius|gatorade|kombucha)\b/i],
+  ['Canned & Jarred', /\b(broth|stock|tomato paste|tomato sauce|crushed tomato(es)?|diced tomato(es)?|canned|can of|rotel|black beans|pinto beans|kidney beans|chickpeas|refried beans|salsa|pickles?|olives|coconut milk|chipotle peppers? in adobo|sun-?dried tomato(es)?|bamboo shoots|roasted red peppers|artichoke)\b/i],
+  ['Deli & Refrigerated', /\b(deli|rotisserie|lunch ?meat|sliced turkey|hummus|guacamole|kimchi|tofu|tempeh|fresh pasta|tortellini|refrigerated dough|pizza dough|egg roll wrappers|wonton wrappers)\b/i],
+  ['Dairy & Eggs', /\b(milk|fairlife|cream cheese|heavy cream|whipping cream|half and half|half-and-half|sour cream|butter(?! ?milk biscuits)|ghee|cheese|cheddar|parmesan|mozzarella|feta|ricotta|provolone|pepper jack|velveeta|american cheese|string cheese|cottage cheese|yogurt|greek yogurt|kefir|eggs?|egg whites|creamer)\b/i],
+  ['Meat & Seafood', /\b(chicken|beef|steak|sirloin|chuck|brisket|ground (beef|turkey|pork|chicken)|pork|bacon|sausages?|turkey|lamb|veal|ham|prosciutto|chorizo|ribs|salmon|shrimp|tuna steak|cod|fish|tilapia|mahi|halibut|scallops?|crab|lobster|meatballs?|hot dogs?|bratwurst)\b/i],
+  ['Bakery', /\b(bread|buns?|rolls?|bagels?|tortillas?|wraps?|pitas?|naan|croissants?|english muffins?|muffins?|baguette|sourdough|brioche|flatbread)\b/i],
+  ['Produce', /\b(lettuce|romaine|spinach|kale|arugula|spring mix|salad mix|coleslaw mix|slaw|tomato(es)?|onions?|garlic|shallots?|potato(es)?|yukon|russet|carrots?|celery|bell peppers?|peppers?|jalape[nñ]os?|habaneros?|serranos?|poblanos?|cucumbers?|zucchini|squash|broccoli|cauliflower|cabbage|mushrooms?|avocados?|lemons?|limes?|oranges?|apples?|bananas?|berries|strawberries|blueberries|raspberries|grapes|mango(es)?|pineapple|cilantro|parsley|basil|mint|dill|rosemary|thyme|ginger|scallions?|green onions?|leeks?|asparagus|green beans|corn|herbs?|fruit|sweet potato(es)?|radish(es)?|beets?|pears?|peach(es)?|chives|bok choy|brussels sprouts|eggplant|watermelon|melon|kiwi|cherries|plantains?)\b/i],
+  ['Pantry', /\b(flour|sugar|brown sugar|oil|olive oil|vinegar|rice|pasta|spaghetti|noodles?|oats|oatmeal|quinoa|couscous|honey|syrup|maple syrup|sauce|soy sauce|tamari|aminos|mustard|ketchup|mayo|mayonnaise|kewpie|sriracha|hot sauce|chili crisp|gochujang|miso|peanut butter|almond butter|jelly|jam|baking|yeast|cornstarch|cocoa|chocolate chips|lentils|beans|stevia|monk fruit|sweetener|breadcrumbs|panko|cereal|granola|tortilla mix|tempura|polenta|cornmeal|dressing|marinade|curry paste|fish sauce|oyster sauce|mirin|achiote|evaporated milk|condensed milk)\b/i],
 ];
-function guessAisle(name) { for (const [a, rx] of AISLE_RX) if (rx.test(name)) return a; return 'Other'; }
-
+function guessAisle(name) {
+  const k = normName(name);
+  if (db.aisleMap && db.aisleMap[k]) return db.aisleMap[k];
+  if (/\b(evaporated|condensed|powdered) milk\b|\bpeanut butter\b|\balmond butter\b|\bcoconut milk\b/i.test(name)) return /coconut/i.test(name) ? 'Canned & Jarred' : 'Pantry';
+  if (/\b(beef|turkey) jerky\b/i.test(name)) return 'Snacks';
+  if (/\b(chicken|beef|vegetable|bone) (broth|stock|bouillon)\b/i.test(name)) return /bouillon/i.test(name) ? 'Spices' : 'Canned & Jarred';
+  for (const [a, rx] of AISLE_RX) if (rx.test(name)) return a;
+  return 'Other';
+}
 // ---------- Claude ----------
 async function claude(content, { tools, system, max = 4000 } = {}) {
   if (!hasKey()) throw new Error('Add your API key in Settings first.');
@@ -970,6 +980,18 @@ const K = window.K = {
     ev.preventDefault(); const v = $('#li-new').value.trim(); if (!v) return;
     const p = parseIngLine(v); mergeItem({ ...p, from: [] }); save(); render(); setTimeout(() => $('#li-new')?.focus(), 0);
   },
+  moveItem(id) {
+    const it = db.list.find((x) => x.id === id); if (!it) return;
+    openSheet(it.name, `<p class="small muted" style="margin-top:-8px">Move to a different section. The app will remember it next time.</p>
+      <div class="aisle-pick">${AISLES.map((a) => `<button class="${it.aisle === a ? 'on' : ''}" onclick="K.setAisle('${id}', '${a.replace(/'/g, "\\'")}')">${esc(a)}</button>`).join('')}</div>`);
+  },
+  setAisle(id, a) {
+    const it = db.list.find((x) => x.id === id); if (!it) return;
+    const k = normName(it.name);
+    (db.aisleMap ||= {})[k] = a;
+    db.list.forEach((x) => { if (normName(x.name) === k) x.aisle = a; });
+    save(); closeSheet(); render(); toast(`Moved to ${a}`);
+  },
   check(id) { const it = db.list.find((x) => x.id === id); if (it) it.done = !it.done; save(); render(); },
   listMenu() {
     openSheet('Groceries', `
@@ -1132,26 +1154,40 @@ function vPlan() {
 }
 
 // ---------- LIST ----------
-const normName = (n) => String(n).toLowerCase().replace(/\(.*?\)/g, '').replace(/,.*$/, '').replace(/\b(fresh|large|small|medium|chopped|diced|minced|sliced|optional)\b/g, '').replace(/\s+/g, ' ').trim().replace(/(es|s)$/, '');
+const normName = (n) => String(n).toLowerCase().replace(/\(.*?\)/g, '').replace(/,.*$/, '').replace(/\b(fresh|large|small|medium|chopped|diced|minced|sliced|optional|boneless|skinless|organic)\b/g, '').replace(/\s+/g, ' ').trim().replace(/(es|s)$/, '');
+const WT = { g: 1, kg: 1000, oz: 28.35, lb: 453.6 };
 function mergeItem(it) {
-  const k = normName(it.name) + '|' + (it.unit || '');
-  const ex = db.list.find((x) => !x.done && normName(x.name) + '|' + (x.unit || '') === k);
+  const n = normName(it.name);
+  const same = db.list.filter((x) => !x.done && normName(x.name) === n);
+  const ex = same.find((x) => (x.unit || '') === (it.unit || ''))
+    || same.find((x) => WT[x.unit] && WT[it.unit])
+    || same.find((x) => it.qty == null || x.qty == null);
   if (ex) {
-    if (ex.qty != null && it.qty != null) ex.qty += it.qty; else if (it.qty != null && ex.qty == null) ex.qty = it.qty;
+    if (it.qty != null && ex.qty != null) {
+      ex.qty += (ex.unit || '') === (it.unit || '') ? it.qty : (it.qty * WT[it.unit]) / WT[ex.unit];
+      if (ex.unit === 'g' && ex.qty >= 900) { ex.qty = ex.qty / 453.6; ex.unit = 'lb'; }
+    } else if (it.qty != null && ex.qty == null) { ex.qty = it.qty; ex.unit = it.unit || ''; }
+    if (ex.unit && WT[ex.unit] && ex.unit !== 'g') ex.qty = Math.round(ex.qty * 100) / 100;
     ex.from = [...new Set([...(ex.from || []), ...(it.from || [])])];
-  } else db.list.push({ id: uid(), name: it.name, qty: it.qty ?? null, unit: it.unit || '', aisle: it.aisle || guessAisle(it.name), done: false, from: it.from || [] });
+  } else {
+    const mine = db.aisleMap?.[normName(it.name)];
+    const aisle = mine || (it.aisle && it.aisle !== 'Other' && AISLES.includes(it.aisle) ? it.aisle : guessAisle(it.name));
+    db.list.push({ id: uid(), name: it.name, qty: it.qty ?? null, unit: it.unit || '', aisle, done: false, from: it.from || [] });
+  }
 }
+const NOT_GROCERY = /^\s*((cold|warm|hot|boiling|ice) )?water\b|^\s*ice( cubes)?\b|^\s*water \(/i;
 function addToList(r, mult = 1) {
-  r.ingredients.forEach((i) => mergeItem({ ...i, qty: i.qty != null ? i.qty * mult : null, from: [r.title] }));
+  r.ingredients.filter((i) => !NOT_GROCERY.test(i.name || '')).forEach((i) => mergeItem({ ...i, qty: i.qty != null ? i.qty * mult : null, from: [r.title] }));
 }
 function groupList(items) {
   const by = {}; items.forEach((i) => (by[i.aisle || 'Other'] ||= []).push(i));
   return Object.fromEntries(AISLES.filter((a) => by[a]).map((a) => [a, by[a].sort((x, y) => x.name.localeCompare(y.name))]));
 }
 function vList() {
+  db.list.forEach((x) => { if (!x.aisle || x.aisle === 'Other' || !AISLES.includes(x.aisle)) x.aisle = guessAisle(x.name); });
   const open = db.list.filter((x) => !x.done), done = db.list.filter((x) => x.done);
   const row = (i) => `<div class="li ${i.done ? 'done' : ''}"><button class="ck" onclick="K.check('${i.id}')" aria-label="Check"></button>
-    <div class="tx">${esc(i.name)}${i.from?.length ? `<span class="from">${esc(i.from.join(', '))}</span>` : ''}</div>
+    <div class="tx" onclick="K.moveItem('${i.id}')">${esc(i.name)}${i.from?.length ? `<span class="from">${esc(i.from.join(', '))}</span>` : ''}</div>
     <span class="q">${esc([fmtQty(i.qty), unitLabel(i.unit, i.qty)].filter(Boolean).join(' '))}</span></div>`;
   return `
   <form class="addrow" onsubmit="K.listAdd(event)"><input id="li-new" class="input" placeholder="Add an item (e.g. 2 lb ground turkey)" enterkeyhint="done"><button class="btn">Add</button></form>

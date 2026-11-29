@@ -260,3 +260,9 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.5; }
 .cats .lc.on { background: #3F6E8C; border-color: #3F6E8C; color: #fff; }
 .cats .lc.on span { color: #CFE0EC; }
 .cats .sep { flex: none; width: 1px; background: var(--line); margin: 4px 2px; }
+
+/* grocery section picker */
+.li .tx { cursor: pointer; }
+.aisle-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.aisle-pick button { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 12px; text-align: left; font-size: 15px; }
+.aisle-pick button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
