@@ -394,11 +394,43 @@ function renderItems(items, el) {
 }
 
 // ---------- RECIPES ----------
+// ---------- categories ----------
+const CATS = ['Chicken', 'Beef', 'Pork', 'Seafood', 'Pasta', 'Tacos & Burritos', 'Rice & Bowls', 'Sides', 'Other'];
+const RX = {
+  Pasta: /\b(pasta|spaghetti|linguine|penne|fettuccine|rigatoni|lasagna|mac(aroni)? and cheese|orzo|noodles?|ramen|lo mein|gnocchi)\b/i,
+  Tacos: /\b(tacos?|burritos?|quesadillas?|enchiladas?|nachos|tostadas?|chimichangas?)\b/i,
+  Sides: /\b(mashed|side|slaw|salad|fries|roasted (veg|potatoes|carrots|broccoli)|cornbread|biscuits?)\b/i,
+  Chicken: /\b(chicken|wings?|turkey)\b/i,
+  Beef: /\b(beef|steak|chuck|brisket|sirloin|ribeye|burgers?|meatloaf|short ribs?|ground beef)\b/i,
+  Pork: /\b(pork|bacon|ham|sausage|chorizo|carnitas|prosciutto|ribs?)\b/i,
+  Seafood: /\b(fish|shrimp|salmon|tuna|cod|tilapia|mahi|halibut|crab|lobster|scallops?|seafood)\b/i,
+  Rice: /\b(rice|bowls?|fried rice|risotto|jambalaya)\b/i,
+};
+function guessCategory(r) {
+  const t = r.title || '';
+  if (RX.Pasta.test(t)) return 'Pasta';
+  if (RX.Tacos.test(t)) return 'Tacos & Burritos';
+  if (RX.Sides.test(t)) return 'Sides';
+  for (const c of ['Chicken', 'Seafood', 'Beef', 'Pork']) if (RX[c].test(t)) return c;
+  if (RX.Rice.test(t)) return 'Rice & Bowls';
+  for (const i of r.ingredients || []) for (const c of ['Chicken', 'Seafood', 'Beef', 'Pork']) if (RX[c].test(i.name || '')) return c;
+  return 'Other';
+}
+const catOf = (r) => (CATS.includes(r.category) ? r.category : guessCategory(r));
+
 function vRecipes() {
   const q = state.recipeQ.toLowerCase();
   let rs = db.recipes.slice().sort((a, b) => (b.created || 0) - (a.created || 0));
   if (q) rs = rs.filter((r) => (r.title + ' ' + (r.ingredients || []).map((i) => i.name).join(' ')).toLowerCase().includes(q));
   if (state.gfOnly) rs = rs.filter((r) => recipeGF(r) === 'gf');
+  const counts = {}; rs.forEach((r) => { const c = catOf(r); counts[c] = (counts[c] || 0) + 1; });
+  if (state.cat && !counts[state.cat]) state.cat = '';
+  if (state.cat) rs = rs.filter((r) => catOf(r) === state.cat);
+  const chips = `<div class="cats">${[['', 'All', Object.values(counts).reduce((a, b) => a + b, 0)], ...CATS.filter((c) => counts[c]).map((c) => [c, c, counts[c]])]
+    .map(([v, n, k]) => `<button class="${state.cat === v ? 'on' : ''}" onclick="K.cat('${v}')">${esc(n)} <span>${k}</span></button>`).join('')}</div>`;
+  const list = state.cat || q
+    ? rs.map(rCard).join('')
+    : CATS.filter((c) => counts[c]).map((c) => `<div class="label cat-h">${esc(c)} <span class="small">${counts[c]}</span></div>${rs.filter((r) => catOf(r) === c).map(rCard).join('')}`).join('');
   if (!db.recipes.length) return `
     <div class="empty"><h3>Your recipe box is empty</h3><p>Paste a link, snap a screenshot or cookbook page, or type one in.</p>
     <button class="btn accent" onclick="K.addRecipe()">Add a recipe</button></div>`;
@@ -408,7 +440,8 @@ function vRecipes() {
     <input class="input" placeholder="Search recipes or ingredients" value="${esc(state.recipeQ)}" oninput="K.rq(this.value)"></div>
     ${db.settings.gf ? `<button class="btn sm ${state.gfOnly ? '' : 'ghost'}" onclick="K.gfOnly()">GF</button>` : ''}
   </div>
-  <div class="rlist" id="rlist">${rs.map(rCard).join('') || '<p class="muted">No matches.</p>'}</div>`;
+  ${chips}
+  <div class="rlist" id="rlist">${list || '<p class="muted">No matches.</p>'}</div>`;
 }
 const rCard = (r) => `
   <div class="swipe" data-id="${r.id}"><button class="swipe-del" onclick="K.swipeDel('${r.id}')">Delete</button>
@@ -500,7 +533,7 @@ function normalizeRecipe(o) {
     })),
     steps: (o.steps || []).filter(Boolean),
     macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
-    source: o.source || '', notes: o.notes || '', created: o.created || Date.now(),
+    source: o.source || '', notes: o.notes || '', created: o.created || Date.now(), category: CATS.includes(o.category) ? o.category : '',
   };
 }
 
@@ -771,6 +804,7 @@ const K = window.K = {
   // recipes
   rq(v) { state.recipeQ = v; const el = $('#rlist'); const html = vRecipes(); const tmp = document.createElement('div'); tmp.innerHTML = html; const nl = tmp.querySelector('#rlist'); if (el && nl) el.innerHTML = nl.innerHTML; },
   gfOnly() { state.gfOnly = !state.gfOnly; render(); },
+  cat(c) { state.cat = c; render(); window.scrollTo(0, 0); },
   addRecipe() { addRecipeSheet(); },
   importLink() {
     openSheet('From a link', `
@@ -868,7 +902,7 @@ const K = window.K = {
     const hasM = ['cal', 'p', 'c', 'f'].some((k) => f.get(k) !== '');
     const r = {
       ...prev, id: id || prev.id || uid(), title: f.get('title').trim() || 'Untitled', servings: +f.get('servings') || 1,
-      time: f.get('time'), ingredients, steps: String(f.get('steps')).split('\n').map((s) => s.replace(/^\d+[.)]\s*/, '').trim()).filter(Boolean),
+      time: f.get('time'), category: CATS.includes(f.get('category')) ? f.get('category') : '', ingredients, steps: String(f.get('steps')).split('\n').map((s) => s.replace(/^\d+[.)]\s*/, '').trim()).filter(Boolean),
       macros: hasM ? { cal: num('cal') || 0, p: num('p') || 0, c: num('c') || 0, f: num('f') || 0, fiber: num('fiber') || 0 } : null,
       source: f.get('source'), created: prev.created || Date.now(),
     };
@@ -1002,7 +1036,7 @@ function recipeSheet(id, mult = 1, keep) {
   const m = r.macros, gfs = recipeGF(r);
   const flagged = r.ingredients.filter((i) => (i.gluten || glutenCheck(i.name)) !== 'no');
   openSheet('', `
-    <div class="rhead"><div class="chips">${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
+    <div class="rhead"><div class="chips"><span class="chip">${esc(catOf(r))}</span>${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
       <h2>${esc(r.title)}</h2>
       ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
     </div>
@@ -1046,6 +1080,9 @@ function editRecipeSheet(r, fromImport) {
         <label class="field"><span>Servings</span><input name="servings" class="input" inputmode="numeric" value="${esc(r.servings)}"></label>
         <label class="field"><span>Time</span><input name="time" class="input" value="${esc(r.time)}" placeholder="30 min"></label>
       </div>
+      <label class="field"><span>Category</span><select name="category" class="input">
+        <option value="">Automatic${r.title ? ` (${esc(guessCategory(r))})` : ''}</option>
+        ${CATS.map((c) => `<option ${r.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <label class="field"><span>Ingredients — one per line</span><textarea name="ing" class="input" style="min-height:170px" placeholder="1 lb chicken thighs&#10;2 tbsp olive oil&#10;3 cloves garlic">${esc(r.ingredients.map((i) => ingText(i)).join('\n'))}</textarea></label>
       <label class="field"><span>Steps — one per line</span><textarea name="steps" class="input" placeholder="Season the chicken…">${esc(r.steps.join('\n'))}</textarea></label>
       <span class="small muted">Macros per serving — leave blank and tap Estimate after saving</span>

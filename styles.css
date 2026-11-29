@@ -245,3 +245,13 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.5; }
 .swipe-del { position: absolute; right: 0; top: 0; bottom: 1px; width: 92px; border: 0; background: var(--accent); color: #fff; font-weight: 500; font-size: 15px; }
 .toast.has-act { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 18px; }
 .toast-act { background: none; border: 0; color: #F1B49B; font-weight: 600; font-size: 14px; padding: 4px 8px; }
+
+/* recipe categories */
+.cats { display: flex; gap: 8px; overflow-x: auto; margin: -2px -22px 6px; padding: 0 22px 6px; scrollbar-width: none; }
+.cats::-webkit-scrollbar { display: none; }
+.cats button { flex: none; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 13px; font-size: 13.5px; color: var(--ink); white-space: nowrap; }
+.cats button span { color: var(--ink-3); margin-left: 3px; font-size: 12px; }
+.cats button.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.cats button.on span { color: var(--ink-3); }
+.cat-h { margin-top: 22px; margin-bottom: 0; }
+.cat-h .small { color: var(--ink-3); letter-spacing: 0; }
