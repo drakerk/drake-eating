@@ -32,6 +32,7 @@ if ((db.migr || 0) < 2) { // one-time: swap the original placeholder targets for
   if (+t.cal === 2000 && +t.p === 150 && +t.c === 150 && +t.f === 70) Object.assign(t, { cal: 1950, p: 165, c: 175, f: 65 });
   if (t.fiber == null) t.fiber = 30;
   db.migr = 2;
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {}
 }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('Storage is full — export a backup'); } };
 
