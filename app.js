@@ -442,7 +442,7 @@ async function runImport(content, tools, label) {
 function normalizeRecipe(o) {
   return {
     id: o.id || uid(), title: o.title || 'Untitled', servings: +o.servings || 1, time: o.time || '',
-    ingredients: (o.ingredients || []).map((i) => ({
+    ingredients: (o.ingredients || []).map((i) => typeof i === 'string' ? parseIngLine(i) : i).filter(Boolean).map((i) => ({
       qty: parseQty(i.qty), unit: UNITS[i.unit] || i.unit || '', name: i.name || '',
       aisle: AISLES.includes(i.aisle) ? i.aisle : guessAisle(i.name || ''),
       gluten: ['yes', 'maybe', 'no'].includes(i.gluten) ? i.gluten : glutenCheck(i.name), swap: i.swap || '',
@@ -777,6 +777,7 @@ const K = window.K = {
   },
   doText(ev) {
     ev.preventDefault();
+    const code = recipeFromCode($('#imp-txt').value); if (code) return editRecipeSheet(code, true);
     if (!hasKey()) { const r = parseRecipeText($('#imp-txt').value); if (!r.ingredients.length && !r.steps.length) return toast("Couldn't find a recipe in that text"); return editRecipeSheet(r, true); }
     runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
 
@@ -1134,6 +1135,18 @@ function vSettings() {
   });
 })();
 
+// recipe codes from Claude chats: plain JSON (or base64url JSON) with title + ingredients
+function recipeFromCode(raw) {
+  raw = String(raw || '').trim();
+  if (!raw) return null;
+  let txt = raw.replace(/^```(?:json)?|```$/g, '').trim();
+  if (!/^[\[{]/.test(txt)) {
+    if (!/^[A-Za-z0-9_\-]+=*$/.test(txt) || txt.length < 40) return null;
+    try { const b = txt.replace(/-/g, '+').replace(/_/g, '/'); txt = new TextDecoder().decode(Uint8Array.from(atob(b + '='.repeat((4 - b.length % 4) % 4)), (c) => c.charCodeAt(0))); } catch { return null; }
+  }
+  try { const o = JSON.parse(txt); if (!o || !o.title || !Array.isArray(o.ingredients)) return null; const r = normalizeRecipe(o); r.id = uid(); return r; } catch { return null; }
+}
+
 // ---------- boot ----------
 render();
 (() => { // #log=<code> link: preview first, never auto-log (avoids double logs on reload)
@@ -1141,6 +1154,12 @@ render();
   history.replaceState(null, '', location.pathname + location.search);
   try { openSheet('Log food', mealPreview(decodeMeal(decodeURIComponent(m[1])))); }
   catch { toast("That meal link didn't work"); }
+})();
+(() => { // #recipe=<code> link: opens the review screen, nothing saved until you tap Save
+  const m = location.hash.match(/^#recipe=(.+)$/); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const r = recipeFromCode(decodeURIComponent(m[1]));
+  if (r) { go('recipes'); editRecipeSheet(r, true); } else toast("That recipe link didn't work");
 })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'today') { if (state.day > today()) state.day = today(); render(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
