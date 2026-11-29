@@ -62,9 +62,12 @@ function calcTargets(P = db.settings.profile, lb = latestWeight()) {
 }
 
 let toastT;
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2200);
+let toastAct = null;
+function toast(msg, action) {
+  const t = $('#toast'); toastAct = action || null;
+  t.innerHTML = esc(msg) + (action ? ` <button class="toast-act" onclick="K.toastAct()">${esc(action.label)}</button>` : '');
+  t.classList.toggle('has-act', !!action); t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; toastAct = null; }, action ? 5000 : 2200);
 }
 
 // quantities
@@ -408,12 +411,60 @@ function vRecipes() {
   <div class="rlist" id="rlist">${rs.map(rCard).join('') || '<p class="muted">No matches.</p>'}</div>`;
 }
 const rCard = (r) => `
-  <button class="rcard" onclick="K.openRecipe('${r.id}')">
+  <div class="swipe" data-id="${r.id}"><button class="swipe-del" onclick="K.swipeDel('${r.id}')">Delete</button>
+  <button class="rcard swipe-row" onclick="K.openRecipe('${r.id}')">
     <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}</div>
     <div class="grow"><h3>${esc(r.title)}</h3>
       <div class="meta">${r.macros?.cal ? `<span>${r.macros.cal | 0} cal</span><span>${r0(r.macros.p)}g protein</span>` : '<span>No macros yet</span>'}${r.time ? `<span>${esc(r.time)}</span>` : ''}${gfChip(r)}</div>
     </div>
-  </button>`;
+  </button></div>`;
+
+// swipe left on a recipe to reveal Delete
+let swOpen = null, swJust = 0;
+const OPEN_X = -92;
+function closeSwipe(except) { if (swOpen && swOpen !== except) { swOpen.style.transform = ''; swOpen = null; } }
+(() => {
+  let row = null, x0 = 0, y0 = 0, base = 0, dx = 0, mode = null;
+  document.addEventListener('touchstart', (e) => {
+    const r = e.target.closest('.swipe-row');
+    if (!r) { if (!e.target.closest('.swipe-del')) closeSwipe(); row = null; return; }
+    closeSwipe(r);
+    row = r; mode = null; dx = 0; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    base = r === swOpen ? OPEN_X : 0; r.style.transition = 'none';
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!row) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!mode) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; mode = Math.abs(mx) > Math.abs(my) ? 'x' : 'y'; }
+    if (mode !== 'x') { row = null; return; }
+    dx = mx; row.style.transform = `translateX(${Math.max(-140, Math.min(0, base + dx))}px)`;
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (!row) return; const r = row; row = null;
+    r.style.transition = '';
+    if (mode !== 'x') return;
+    swJust = Date.now();
+    const pos = base + dx;
+    if (pos < OPEN_X / 2) { r.style.transform = `translateX(${OPEN_X}px)`; swOpen = r; }
+    else { r.style.transform = ''; if (swOpen === r) swOpen = null; }
+  });
+})();
+
+let lastDeleted = null;
+function deleteRecipe(id) {
+  const i = db.recipes.findIndex((r) => r.id === id); if (i < 0) return;
+  const plan = {}; for (const k in db.plan) { const keep = db.plan[k].filter((m) => m.recipeId === id); if (keep.length) plan[k] = keep; }
+  lastDeleted = { r: db.recipes[i], i, plan };
+  db.recipes.splice(i, 1);
+  for (const k in db.plan) db.plan[k] = db.plan[k].filter((m) => m.recipeId !== id);
+  save(); swOpen = null; render();
+  toast(`Deleted "${lastDeleted.r.title.slice(0, 24)}"`, { label: 'Undo', fn: () => {
+    const d = lastDeleted; if (!d) return;
+    db.recipes.splice(Math.min(d.i, db.recipes.length), 0, d.r);
+    for (const k in d.plan) (db.plan[k] ||= []).push(...d.plan[k]);
+    lastDeleted = null; save(); render(); toast('Restored');
+  } });
+}
 
 function addRecipeSheet() {
   const lockCls = '';
@@ -781,7 +832,13 @@ const K = window.K = {
     if (!hasKey()) { const r = parseRecipeText($('#imp-txt').value); if (!r.ingredients.length && !r.steps.length) return toast("Couldn't find a recipe in that text"); return editRecipeSheet(r, true); }
     runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
 
-  openRecipe(id, mult) { recipeSheet(id, mult); },
+  openRecipe(id, mult) {
+    if (Date.now() - swJust < 350) return;
+    if (swOpen) { closeSwipe(); return; }
+    recipeSheet(id, mult);
+  },
+  swipeDel(id) { deleteRecipe(id); },
+  toastAct() { const a = toastAct; $('#toast').hidden = true; toastAct = null; a?.fn(); },
   scale(id, d) { const r = db.recipes.find((x) => x.id === id); curServ = Math.max(1, curServ + d); recipeSheet(id, curServ / r.servings, true); },
   editRecipe(id) { editRecipeSheet(id ? db.recipes.find((r) => r.id === id) : null); },
   saveRecipe(ev, id, fromImport) {
@@ -825,12 +882,7 @@ const K = window.K = {
       r.macros = { cal: r0(m.cal), p: r1(m.p), c: r1(m.c), f: r1(m.f), fiber: r1(m.fiber) }; r.macroNote = 'Estimated by Claude.'; save(); render(); recipeSheet(id);
     } catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Estimate macros'; } }
   },
-  delRecipe(id) {
-    if (!confirm('Delete this recipe?')) return;
-    db.recipes = db.recipes.filter((r) => r.id !== id);
-    for (const k in db.plan) db.plan[k] = db.plan[k].filter((m) => m.recipeId !== id);
-    save(); closeSheet(); render(); toast('Deleted');
-  },
+  delRecipe(id) { closeSheet(); deleteRecipe(id); },
   toList(id, mult = 1) { const r = db.recipes.find((x) => x.id === id); addToList(r, mult); save(); toast(`Added ${r.ingredients.length} items to groceries`); },
   planPick(id) {
     const days = [...Array(7)].map((_, i) => addDays(today(), i));

@@ -238,3 +238,10 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.5; }
 .wcard .st { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .08em; }
 .wcard .tm { font-family: var(--serif); font-size: 24px; line-height: 1.15; }
 .wcard .tm small { font-family: var(--sans); font-size: 13px; color: var(--ink-2); }
+
+/* swipe to delete */
+.swipe { position: relative; overflow: hidden; }
+.swipe-row { position: relative; z-index: 1; background: var(--bg) !important; transition: transform .22s cubic-bezier(.2,.8,.2,1); touch-action: pan-y; }
+.swipe-del { position: absolute; right: 0; top: 0; bottom: 1px; width: 92px; border: 0; background: var(--accent); color: #fff; font-weight: 500; font-size: 15px; }
+.toast.has-act { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 18px; }
+.toast-act { background: none; border: 0; color: #F1B49B; font-weight: 600; font-size: 14px; padding: 4px 8px; }
