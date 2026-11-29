@@ -826,9 +826,24 @@ const K = window.K = {
       <form onsubmit="K.doText(event)"><textarea id="imp-txt" class="input" style="min-height:200px" placeholder="Paste the recipe here" required></textarea>
       <button class="btn block" style="margin-top:10px">Import</button></form><div id="imp-body"></div>`);
   },
-  doText(ev) {
+  async doText(ev) {
     ev.preventDefault();
-    const code = recipeFromCode($('#imp-txt').value); if (code) return editRecipeSheet(code, true);
+    let raw = $('#imp-txt').value.trim();
+    const short = raw.match(/^import:\s*([\w-]+)$/i);
+    if (short) {
+      try { const r = await fetch(`imports/${short[1]}.json`, { cache: 'no-store' }); if (!r.ok) throw 0; raw = await r.text(); }
+      catch { return toast("Couldn't find that import code"); }
+    }
+    const code = recipeFromCode(raw);
+    if (Array.isArray(code)) {
+      const have = new Set(db.recipes.map((r) => r.title.trim().toLowerCase()));
+      const add = code.filter((r) => !have.has(r.title.trim().toLowerCase()));
+      add.forEach((r, i) => { r.created = Date.now() + i; db.recipes.push(r); });
+      save(); closeSheet(); state.recipeQ = ''; go('recipes');
+      const skipped = code.length - add.length;
+      return toast(`Added ${add.length} recipe${add.length === 1 ? '' : 's'}${skipped ? ` · ${skipped} already saved` : ''}`);
+    }
+    if (code) return editRecipeSheet(code, true);
     if (!hasKey()) { const r = parseRecipeText($('#imp-txt').value); if (!r.ingredients.length && !r.steps.length) return toast("Couldn't find a recipe in that text"); return editRecipeSheet(r, true); }
     runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
 
@@ -1196,7 +1211,11 @@ function recipeFromCode(raw) {
     if (!/^[A-Za-z0-9_\-]+=*$/.test(txt) || txt.length < 40) return null;
     try { const b = txt.replace(/-/g, '+').replace(/_/g, '/'); txt = new TextDecoder().decode(Uint8Array.from(atob(b + '='.repeat((4 - b.length % 4) % 4)), (c) => c.charCodeAt(0))); } catch { return null; }
   }
-  try { const o = JSON.parse(txt); if (!o || !o.title || !Array.isArray(o.ingredients)) return null; const r = normalizeRecipe(o); r.id = uid(); return r; } catch { return null; }
+  try {
+    const o = JSON.parse(txt);
+    if (Array.isArray(o)) { const rs = o.filter((x) => x && x.title && Array.isArray(x.ingredients)).map((x) => { const r = normalizeRecipe(x); r.id = uid(); return r; }); return rs.length ? rs : null; }
+    if (!o || !o.title || !Array.isArray(o.ingredients)) return null; const r = normalizeRecipe(o); r.id = uid(); return r;
+  } catch { return null; }
 }
 
 // ---------- boot ----------
