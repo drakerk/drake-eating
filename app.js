@@ -297,7 +297,7 @@ function logEntry(e, day = state.day) {
 
 // add-food sheet
 function addFoodSheet(mode = 'search') {
-  const modes = [['search', 'Foods'], ['restaurant', 'Restaurant'], ['describe', 'Describe'], ['recipe', 'Recipes'], ['quick', 'Manual']];
+  const modes = [['search', 'Foods'], ['restaurant', 'Restaurant'], ['describe', 'Describe'], ['recipe', 'Recipes'], ['quick', 'Manual'], ['paste', 'Paste']];
   openSheet('Log food', `
     <div class="seg" style="margin-bottom:16px;overflow-x:auto">${modes.map(([m, n]) => `<button class="${m === mode ? 'on' : ''}" onclick="K.addFood('${m}')">${n}</button>`).join('')}</div>
     <div id="af">${afBody(mode)}</div>`);
@@ -318,6 +318,10 @@ function afBody(mode) {
     <form onsubmit="K.describe(event)"><textarea id="af-q" class="input" style="min-height:90px" placeholder="e.g. 3 eggs scrambled in butter, half an avocado, black coffee" ${hasKey() ? '' : 'disabled'}></textarea>
     <button class="btn block" style="margin-top:10px" ${hasKey() ? '' : 'disabled'}>Estimate</button></form>
     <ul class="results" id="af-res"></ul>`;
+  if (mode === 'paste') return `
+    <form onsubmit="K.pasteLog(event)"><textarea id="af-q" class="input" style="min-height:110px;font-family:ui-monospace,monospace;font-size:13px" placeholder='Paste a meal code from Claude, e.g. {"items":[{"name":"Fried rice","cal":260,"p":5.5,"c":42.5,"f":8}]}'></textarea>
+    <button class="btn block" style="margin-top:10px">Preview</button></form>
+    <div id="af-res"></div>`;
   if (mode === 'recipe') {
     if (!db.recipes.length) return `<p class="muted">No recipes saved yet.</p>`;
     return `<ul class="results">${db.recipes.map((r) => `
@@ -410,6 +414,27 @@ function normalizeRecipe(o) {
 }
 
 let shotFiles = [];
+// ---------- meal codes (from Claude chats or #log= links) ----------
+function decodeMeal(raw) {
+  raw = String(raw || '').trim();
+  let txt = raw;
+  if (!/^[\[{]/.test(raw)) { // base64url
+    const b = raw.replace(/-/g, '+').replace(/_/g, '/');
+    txt = new TextDecoder().decode(Uint8Array.from(atob(b + '='.repeat((4 - b.length % 4) % 4)), (ch) => ch.charCodeAt(0)));
+  }
+  const o = JSON.parse(txt), arr = Array.isArray(o) ? o : (o.items || []);
+  const items = arr.filter((it) => it && it.name).map((it) => ({ name: String(it.name), sub: String(it.sub || [it.restaurant, it.serving].filter(Boolean).join(' · ')), cal: r0(it.cal), p: r1(it.p), c: r1(it.c), f: r1(it.f), fiber: r1(it.fiber) }));
+  if (!items.length) throw new Error('No foods found in that code');
+  return items;
+}
+let pendingMeal = [];
+function mealPreview(items) {
+  pendingMeal = items; const t = sum(items);
+  return `<ul class="results">${items.map((it) => `<li><div class="grow"><b>${esc(it.name)}</b><span>${esc(it.sub)}${it.sub ? '<br>' : ''}${macroLine(it)}</span></div></li>`).join('')}</ul>
+    <p class="small" style="margin:10px 2px"><b>Total</b> · ${macroLine(t)}</p>
+    <button class="btn block" onclick="K.logPending()">Log ${items.length > 1 ? 'all ' + items.length : 'it'} to today</button>`;
+}
+
 const K = window.K = {
   // nav
   go,
@@ -466,6 +491,16 @@ const K = window.K = {
     const m = r.macros;
     logEntry({ name: r.title, sub: servings === 1 ? '1 serving' : `${fmtQty(servings)} servings`, cal: r0(m.cal * servings), p: r1(m.p * servings), c: r1(m.c * servings), f: r1(m.f * servings), fiber: r1((m.fiber || 0) * servings) }, today());
     closeSheet(); toast('Logged to today'); render();
+  },
+  pasteLog(ev) {
+    ev.preventDefault(); const el = $('#af-res');
+    try { el.innerHTML = mealPreview(decodeMeal($('#af-q').value)); }
+    catch (e) { el.innerHTML = `<p class="muted small">That code didn't read right. Copy the whole thing and try again.</p>`; }
+  },
+  logPending() {
+    if (!pendingMeal.length) return;
+    pendingMeal.forEach((it) => logEntry(it, today())); pendingMeal = [];
+    state.day = today(); closeSheet(); go('today'); toast('Logged to today');
   },
   quickAdd(ev) {
     ev.preventDefault(); const f = new FormData(ev.target);
@@ -827,6 +862,12 @@ function vSettings() {
 
 // ---------- boot ----------
 render();
+(() => { // #log=<code> link: preview first, never auto-log (avoids double logs on reload)
+  const m = location.hash.match(/^#log=(.+)$/); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try { openSheet('Log food', mealPreview(decodeMeal(decodeURIComponent(m[1])))); }
+  catch { toast("That meal link didn't work"); }
+})();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'today') { if (state.day > today()) state.day = today(); render(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
