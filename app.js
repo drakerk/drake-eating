@@ -395,8 +395,9 @@ function renderItems(items, el) {
 
 // ---------- RECIPES ----------
 // ---------- categories ----------
-const CATS = ['Chicken', 'Beef', 'Pork', 'Seafood', 'Pasta', 'Tacos & Burritos', 'Rice & Bowls', 'Sides', 'Other'];
+const CATS = ['Chicken', 'Beef', 'Pork', 'Seafood', 'Pasta', 'Tacos & Burritos', 'Rice & Bowls', 'Sides', 'Sauces', 'Other'];
 const RX = {
+  Sauces: /\b(salsas?|sauces?|dressings?|dips?|aioli|pesto|chimichurri|marinade|gravy)\b/i,
   Pasta: /\b(pasta|spaghetti|linguine|penne|fettuccine|rigatoni|lasagna|mac(aroni)? and cheese|orzo|noodles?|ramen|lo mein|gnocchi)\b/i,
   Tacos: /\b(tacos?|burritos?|quesadillas?|enchiladas?|nachos|tostadas?|chimichangas?)\b/i,
   Sides: /\b(mashed|side|slaw|salad|fries|roasted (veg|potatoes|carrots|broccoli)|cornbread|biscuits?)\b/i,
@@ -408,6 +409,7 @@ const RX = {
 };
 function guessCategory(r) {
   const t = r.title || '';
+  if (RX.Sauces.test(t) && !RX.Chicken.test(t) && !RX.Beef.test(t) && !RX.Pasta.test(t)) return 'Sauces';
   if (RX.Pasta.test(t)) return 'Pasta';
   if (RX.Tacos.test(t)) return 'Tacos & Burritos';
   if (RX.Sides.test(t)) return 'Sides';
