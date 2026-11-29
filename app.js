@@ -1,0 +1,804 @@
+/* Kitchen — recipes, grocery list, macros, fasting.
+   All data lives on this device (localStorage). Optional Anthropic API key
+   powers link/screenshot import, restaurant lookups and macro estimates. */
+(() => {
+'use strict';
+
+// ---------- storage ----------
+const KEY = 'kitchen.v1';
+const defaults = () => ({
+  recipes: [],
+  log: {},          // 'YYYY-MM-DD' -> [entry]
+  plan: {},         // 'YYYY-MM-DD' -> [{id, recipeId}]
+  list: [],         // [{id, name, qty, unit, aisle, done, from:[]}]
+  fast: { mode: 'eating', since: null },
+  settings: {
+    apiKey: '', model: 'claude-sonnet-5-5',
+    targets: { cal: 2000, p: 150, c: 150, f: 70 },
+    fastHours: 18, gf: true, showNet: true,
+  },
+});
+let db;
+try { db = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}')); }
+catch { db = defaults(); }
+db.settings = Object.assign(defaults().settings, db.settings || {});
+db.settings.targets = Object.assign(defaults().settings.targets, db.settings.targets || {});
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('Storage is full — export a backup'); } };
+
+// ---------- utils ----------
+const $ = (s, el = document) => el.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r0 = (n) => Math.round(+n || 0);
+const r1 = (n) => Math.round((+n || 0) * 10) / 10;
+const dkey = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
+const today = () => dkey(new Date());
+const addDays = (k, n) => { const d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() + n); return dkey(d); };
+const fmtDay = (k, opts = { weekday: 'long', month: 'short', day: 'numeric' }) => new Date(k + 'T12:00:00').toLocaleDateString(undefined, opts);
+const hasKey = () => !!db.settings.apiKey;
+
+let toastT;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2200);
+}
+
+// quantities
+const FR = { '½': .5, '¼': .25, '¾': .75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': .125, '⅜': .375, '⅝': .625, '⅞': .875 };
+function parseQty(s) {
+  if (s == null) return null;
+  if (typeof s === 'number') return s;
+  s = String(s).trim().replace(/(\d)([½¼¾⅓⅔⅛⅜⅝⅞])/g, '$1 $2');
+  if (!s) return null;
+  s = s.split(/\s*(?:-|–|to)\s*/)[0];
+  let total = 0, any = false;
+  for (const part of s.split(/\s+/)) {
+    if (FR[part] != null) { total += FR[part]; any = true; }
+    else if (/^\d+\/\d+$/.test(part)) { const [a, b] = part.split('/'); total += +a / +b; any = true; }
+    else if (/^\d*\.?\d+$/.test(part)) { total += parseFloat(part); any = true; }
+  }
+  return any ? total : null;
+}
+function fmtQty(n) {
+  if (n == null || n === '') return '';
+  if (typeof n !== 'number') return String(n);
+  const w = Math.floor(n), f = n - w;
+  const map = [[0, ''], [.125, '⅛'], [.25, '¼'], [1 / 3, '⅓'], [.375, '⅜'], [.5, '½'], [.625, '⅝'], [2 / 3, '⅔'], [.75, '¾'], [.875, '⅞'], [1, '']];
+  let best = map[0], bd = 1;
+  for (const m of map) { const d = Math.abs(f - m[0]); if (d < bd) { bd = d; best = m; } }
+  if (bd > .04) return String(r1(n));
+  const whole = best[0] === 1 ? w + 1 : w;
+  return (whole ? whole : '') + (best[1] ? (whole ? ' ' : '') + best[1] : '') || '0';
+}
+const UNITS = {
+  cup: 'cup', cups: 'cup', c: 'cup', tbsp: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp', tbs: 'tbsp', T: 'tbsp',
+  tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp', t: 'tsp', oz: 'oz', ounce: 'oz', ounces: 'oz', lb: 'lb', lbs: 'lb',
+  pound: 'lb', pounds: 'lb', g: 'g', gram: 'g', grams: 'g', kg: 'kg', ml: 'ml', l: 'l', liter: 'l', clove: 'clove',
+  cloves: 'clove', can: 'can', cans: 'can', pinch: 'pinch', dash: 'dash', slice: 'slice', slices: 'slice',
+  package: 'pkg', pkg: 'pkg', bunch: 'bunch', head: 'head', stick: 'stick', sticks: 'stick', jar: 'jar', bag: 'bag',
+};
+function parseIngLine(line) {
+  line = line.replace(/^[-•*\s]+/, '').trim();
+  if (!line) return null;
+  const m = line.match(/^([\d½¼¾⅓⅔⅛⅜⅝⅞][\d\s\/.½¼¾⅓⅔⅛⅜⅝⅞\-–]*)?\s*([A-Za-z]+\.?)?\s*(.*)$/);
+  let qty = null, unit = '', name = line;
+  if (m && m[1]) {
+    qty = parseQty(m[1]);
+    const u = (m[2] || '').replace('.', '');
+    if (u && (UNITS[u] || UNITS[u.toLowerCase()])) { unit = UNITS[u] || UNITS[u.toLowerCase()]; name = m[3]; }
+    else name = ((m[2] || '') + ' ' + (m[3] || '')).trim();
+  }
+  name = name.replace(/^of\s+/i, '').trim();
+  return { qty, unit, name, aisle: guessAisle(name), gluten: glutenCheck(name) };
+}
+const ingText = (i, mult = 1) => [fmtQty(i.qty != null ? i.qty * mult : null), i.unit, i.name].filter(Boolean).join(' ');
+
+// gluten
+const GF_SAFE = /(gluten[- ]?free|\bgf\b|almond flour|coconut flour|rice flour|tapioca|cassava|arrowroot|corn ?starch|corn tortilla|tamari|coconut aminos|potato starch|chickpea flour|buckwheat|quinoa|rice noodle|rice paper)/i;
+const GF_YES = /(wheat|\bflour\b|bread|breadcrumb|panko|pasta|spaghetti|penne|macaroni|fettuccine|linguine|lasagna|noodle|couscous|barley|\brye\b|bulgur|farro|spelt|semolina|seitan|malt|\bbeer\b|cracker|croissant|bagel|\bbun\b|buns\b|tortilla|pita|naan|biscuit|pie crust|puff pastry|phyllo|orzo|soy sauce|teriyaki|hoisin|cake|cookie|graham|stuffing|croutons?|wonton|dumpling|udon|ramen)/i;
+const GF_MAYBE = /(\boats?\b|oatmeal|granola|broth|stock|bouillon|worcestershire|seasoning mix|taco seasoning|gravy|sausage|meatball|imitation crab|soup mix|cream of|salad dressing|bbq sauce|barbecue sauce|marinade|chocolate chips|candy|licorice|cereal)/i;
+function glutenCheck(name) {
+  if (!name) return 'no';
+  if (GF_SAFE.test(name)) return 'no';
+  if (GF_YES.test(name)) return 'yes';
+  if (GF_MAYBE.test(name)) return 'maybe';
+  return 'no';
+}
+function recipeGF(r) {
+  const g = (r.ingredients || []).map((i) => i.gluten || glutenCheck(i.name));
+  if (g.includes('yes')) return 'contains';
+  if (g.includes('maybe')) return 'check';
+  return 'gf';
+}
+const gfChip = (r) => {
+  if (!db.settings.gf) return '';
+  const s = recipeGF(r);
+  return s === 'gf' ? '<span class="chip gf">Gluten-free</span>' : s === 'check' ? '<span class="chip warn">Check labels</span>' : '<span class="chip warn">Has gluten</span>';
+};
+
+// aisles
+const AISLES = ['Produce', 'Meat & Seafood', 'Dairy & Eggs', 'Bakery', 'Pantry', 'Spices', 'Canned & Jarred', 'Frozen', 'Snacks', 'Drinks', 'Other'];
+const AISLE_RX = [
+  ['Canned & Jarred', /(broth|stock\b|bouillon|tomato paste|tomato sauce|crushed tomato|diced tomato|canned|coconut milk)/i],
+  ['Produce', /(lettuce|spinach|kale|arugula|tomato|onion|garlic|shallot|potato|carrot|celery|pepper(?!corn)|jalape|cucumber|zucchini|squash|broccoli|cauliflower|cabbage|mushroom|avocado|lemon|lime|orange|apple|banana|berr|grape|mango|pineapple|cilantro|parsley|basil|mint|dill|rosemary|thyme|ginger|scallion|green onion|leek|asparagus|green bean|corn on|herb|fruit|sweet potato|radish|beet|pear|peach)/i],
+  ['Meat & Seafood', /(chicken|beef|steak|pork|bacon|sausage|turkey|lamb|ground|salmon|shrimp|tuna steak|cod|fish|tilapia|scallop|crab|ham|prosciutto|chorizo|brisket|ribs)/i],
+  ['Dairy & Eggs', /(milk|cream|butter|cheese|cheddar|parmesan|mozzarella|feta|yogurt|egg|sour cream|half and half|ghee|cottage|ricotta|cream cheese)/i],
+  ['Bakery', /(bread|bun|roll|bagel|tortilla|pita|naan|croissant)/i],
+  ['Spices', /(salt|pepper|paprika|cumin|chili powder|oregano|cinnamon|nutmeg|turmeric|curry|cayenne|garlic powder|onion powder|seasoning|bay lea|spice|vanilla extract|red pepper flakes|italian seasoning)/i],
+  ['Canned & Jarred', /(canned|can of|beans|tomato paste|tomato sauce|crushed tomato|diced tomato|broth|stock|salsa|pickle|olives|coconut milk|jar)/i],
+  ['Frozen', /(frozen|ice cream)/i],
+  ['Drinks', /(juice|soda|coffee|tea|wine|beer|sparkling|water)/i],
+  ['Snacks', /(chips|crackers|nuts|almonds|cashew|pecan|walnut|peanut|popcorn|jerky|bar\b)/i],
+  ['Pantry', /(flour|sugar|oil|vinegar|rice|pasta|noodle|oat|quinoa|honey|syrup|sauce|soy|tamari|aminos|mustard|ketchup|mayo|baking|yeast|cornstarch|cocoa|chocolate|peanut butter|lentil|stevia|monk fruit|sweetener|breadcrumb|panko)/i],
+];
+function guessAisle(name) { for (const [a, rx] of AISLE_RX) if (rx.test(name)) return a; return 'Other'; }
+
+// ---------- Claude ----------
+async function claude(content, { tools, system, max = 4000 } = {}) {
+  if (!hasKey()) throw new Error('Add your API key in Settings first.');
+  let messages = [{ role: 'user', content }];
+  for (let turn = 0; turn < 4; turn++) {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': db.settings.apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({ model: db.settings.model, max_tokens: max, system, messages, ...(tools ? { tools } : {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const m = data?.error?.message || res.statusText;
+      if (res.status === 401) throw new Error('That API key was rejected. Check it in Settings.');
+      if (res.status === 400 && /credit/i.test(m)) throw new Error('Your Anthropic account is out of credit.');
+      throw new Error(m || 'Request failed');
+    }
+    if (data.stop_reason === 'pause_turn') { messages = [...messages, { role: 'assistant', content: data.content }]; continue; }
+    return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  }
+  throw new Error('That took too long — try again.');
+}
+function parseJSON(text) {
+  const t = text.replace(/```(?:json)?/g, '');
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error("Couldn't read the result — try again.");
+  return JSON.parse(t.slice(a, b + 1));
+}
+
+const RECIPE_SYS = `You turn recipes into clean structured data for a personal recipe app. The user eats gluten-friendly.
+Respond with ONLY a JSON object, no prose, in this shape:
+{"title":string,"servings":number,"time":string (e.g. "35 min", or ""),
+ "ingredients":[{"qty":number|null,"unit":string,"name":string,"aisle":one of ${JSON.stringify(AISLES)},"gluten":"yes"|"maybe"|"no","swap":string (gluten-free swap if gluten is yes/maybe, else "")}],
+ "steps":[string],
+ "macros":{"cal":number,"p":number,"c":number,"f":number,"fiber":number} (PER SERVING, estimated from the ingredients using standard USDA-style nutrition values),
+ "source":string (URL or book/site name if known, else ""),
+ "notes":string (one short line, optional)}
+Use decimals for qty (0.5 not "1/2"). Keep ingredient names short (no quantities in the name). Keep steps concise but complete.
+If there is no recipe, return {"error":"short reason"}.`;
+
+const ITEMS_SHAPE = `{"items":[{"name":string,"restaurant":string,"serving":string,"cal":number,"p":number,"c":number,"f":number,"fiber":number,"gluten":"contains"|"gluten-free"|"gf option"|"unknown","source":string}]}`;
+
+// ---------- images ----------
+function shrinkImage(file, max = 1600) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/jpeg', 0.85);
+      URL.revokeObjectURL(img.src);
+      resolve({ url, data: url.split(',')[1] });
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// ---------- sheet ----------
+function openSheet(title, html, { wide } = {}) {
+  $('#sheet').innerHTML = `<div class="grab"></div><div class="sh"><h2>${esc(title)}</h2><button class="close" data-close>Close</button></div>${html}`;
+  $('#sheet-wrap').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() { $('#sheet-wrap').hidden = true; document.body.style.overflow = ''; }
+document.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+const loading = (msg) => `<div class="loading"><span class="spinner"></span>${esc(msg)}</div>`;
+
+// ---------- navigation ----------
+let tab = 'today';
+let state = { day: today(), recipeQ: '', gfOnly: false, weekOff: 0 };
+const TITLES = { today: 'Today', recipes: 'Recipes', plan: 'Plan', list: 'Groceries', settings: 'Settings' };
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]'); if (!b) return;
+  go(b.dataset.tab);
+});
+function go(t) {
+  tab = t;
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  render(); window.scrollTo(0, 0);
+}
+function render() {
+  $('#title').textContent = TITLES[tab];
+  const act = $('#top-action'); act.innerHTML = '';
+  if (tab === 'recipes') act.innerHTML = `<button class="icon-btn" onclick="K.addRecipe()" aria-label="Add recipe">+</button>`;
+  if (tab === 'today') act.innerHTML = `<button class="icon-btn" onclick="K.addFood()" aria-label="Log food">+</button>`;
+  if (tab === 'list') act.innerHTML = `<button class="icon-btn" onclick="K.listMenu()" aria-label="More">⋯</button>`;
+  $('#view').innerHTML = ({ today: vToday, recipes: vRecipes, plan: vPlan, list: vList, settings: vSettings })[tab]();
+  if (tab === 'today') tickFast();
+}
+
+// ---------- TODAY ----------
+const sum = (arr) => arr.reduce((a, e) => ({ cal: a.cal + (+e.cal || 0), p: a.p + (+e.p || 0), c: a.c + (+e.c || 0), f: a.f + (+e.f || 0), fiber: a.fiber + (+e.fiber || 0) }), { cal: 0, p: 0, c: 0, f: 0, fiber: 0 });
+function vToday() {
+  const k = state.day, entries = db.log[k] || [], t = sum(entries), T = db.settings.targets;
+  const pct = (a, b) => Math.min(100, b ? (a / b) * 100 : 0);
+  const left = T.cal - t.cal;
+  const isToday = k === today();
+  return `
+  <div class="date-nav">
+    <button onclick="K.day(-1)" aria-label="Previous day">‹</button>
+    <span class="d">${isToday ? 'Today · ' : ''}${fmtDay(k)}</span>
+    <button onclick="K.day(1)" aria-label="Next day" ${isToday ? 'style="visibility:hidden"' : ''}>›</button>
+  </div>
+  <div class="cal"><span class="big">${r0(t.cal)}</span><span class="of">/ ${r0(T.cal)} cal · ${left >= 0 ? r0(left) + ' left' : r0(-left) + ' over'}</span></div>
+  <div class="bar ${t.cal > T.cal ? 'over' : ''}" style="margin-top:12px"><i style="width:${pct(t.cal, T.cal)}%"></i></div>
+  <div class="macros">
+    ${[['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fat']].map(([m, n]) => `
+      <div class="macro ${m}"><div class="t">${n}</div><div class="n">${r0(t[m])}<small> / ${r0(T[m])}g</small></div><div class="bar"><i style="width:${pct(t[m], T[m])}%"></i></div></div>`).join('')}
+  </div>
+  ${db.settings.showNet ? `<div class="netline">Net carbs ${r0(Math.max(0, t.c - t.fiber))}g · Fiber ${r0(t.fiber)}g</div>` : ''}
+  ${isToday ? fastCard() : ''}
+  <div class="label">Logged <button class="link" onclick="K.addFood()">Add food</button></div>
+  ${entries.length ? `<ul class="entries">${entries.map((e) => `
+    <li class="entry"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(e.sub || '')}${e.sub ? ' · ' : ''}P ${r0(e.p)} · C ${r0(e.c)} · F ${r0(e.f)}</div></div>
+    <span class="kc">${r0(e.cal)}</span><button class="x" onclick="K.unlog('${e.id}')" aria-label="Remove">×</button></li>`).join('')}</ul>`
+    : `<p class="muted small">Nothing logged yet. Tap + to search a food, look up a restaurant item, or log one of your recipes.</p>`}
+  `;
+}
+function fastCard() {
+  return `<div class="fast" id="fast">
+    <svg class="ring" viewBox="0 0 54 54"><circle class="bg" cx="27" cy="27" r="23"/><circle class="fg" id="fast-ring" cx="27" cy="27" r="23" stroke-dasharray="144.5" stroke-dashoffset="144.5"/></svg>
+    <div class="grow"><div class="st" id="fast-st"></div><div class="tm" id="fast-tm"></div><div class="small muted" id="fast-sub"></div></div>
+    <button class="btn sm ${db.fast.mode === 'fasting' ? 'ghost' : ''}" onclick="K.toggleFast()">${db.fast.mode === 'fasting' ? 'End fast' : 'Start fast'}</button>
+  </div>`;
+}
+let fastTimer;
+function tickFast() {
+  clearInterval(fastTimer);
+  const upd = () => {
+    const st = $('#fast-st'); if (!st) return clearInterval(fastTimer);
+    const F = db.fast, H = +db.settings.fastHours || 16, goalMs = (F.mode === 'fasting' ? H : 24 - H) * 3600e3;
+    const el = F.since ? Date.now() - F.since : 0;
+    const hm = (ms) => { const m = Math.floor(Math.abs(ms) / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+    if (F.mode === 'fasting') {
+      st.textContent = `Fasting · ${H}:${24 - H}`;
+      $('#fast-tm').textContent = hm(el);
+      $('#fast-sub').textContent = el >= goalMs ? 'Goal reached' : `${hm(goalMs - el)} to go`;
+    } else {
+      st.textContent = 'Eating window';
+      $('#fast-tm').textContent = F.since ? hm(el) : '—';
+      $('#fast-sub').textContent = F.since ? (el < goalMs ? `${hm(goalMs - el)} left in window` : 'Window closed') : 'Tap start when your fast begins';
+    }
+    const frac = F.since ? Math.min(1, el / goalMs) : 0;
+    $('#fast-ring').style.strokeDashoffset = 144.5 * (1 - frac);
+    $('#fast-ring').style.stroke = F.mode === 'fasting' ? 'var(--ink)' : 'var(--accent)';
+  };
+  upd(); fastTimer = setInterval(upd, 30000);
+}
+
+function logEntry(e, day = state.day) {
+  (db.log[day] ||= []).push({ id: uid(), at: Date.now(), ...e });
+  save();
+}
+
+// add-food sheet
+function addFoodSheet(mode = 'search') {
+  const modes = [['search', 'Foods'], ['restaurant', 'Restaurant'], ['describe', 'Describe'], ['recipe', 'Recipes'], ['quick', 'Manual']];
+  openSheet('Log food', `
+    <div class="seg" style="margin-bottom:16px;overflow-x:auto">${modes.map(([m, n]) => `<button class="${m === mode ? 'on' : ''}" onclick="K.addFood('${m}')">${n}</button>`).join('')}</div>
+    <div id="af">${afBody(mode)}</div>`);
+  const inp = $('#af-q'); if (inp) setTimeout(() => inp.focus(), 250);
+}
+function afBody(mode) {
+  const lock = `<div class="note">This one uses Claude. Add your API key in <b>Settings</b> to turn it on.</div>`;
+  if (mode === 'search') return `
+    <form class="search" onsubmit="K.offSearch(event)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+    <input id="af-q" class="input" placeholder="Search packaged foods (e.g. Quest bar)" enterkeyhint="search"></form>
+    <p class="small muted" style="margin:8px 2px 0">Free search from Open Food Facts. Best for packaged and grocery items.</p>
+    <ul class="results" id="af-res"></ul>`;
+  if (mode === 'restaurant') return (hasKey() ? '' : lock) + `
+    <form onsubmit="K.restSearch(event)"><input id="af-q" class="input" placeholder="e.g. Chick-fil-A grilled nuggets 12 ct" enterkeyhint="search" ${hasKey() ? '' : 'disabled'}></form>
+    <p class="small muted" style="margin:8px 2px 0">Looks up the restaurant's published nutrition online.</p>
+    <ul class="results" id="af-res"></ul>`;
+  if (mode === 'describe') return (hasKey() ? '' : lock) + `
+    <form onsubmit="K.describe(event)"><textarea id="af-q" class="input" style="min-height:90px" placeholder="e.g. 3 eggs scrambled in butter, half an avocado, black coffee" ${hasKey() ? '' : 'disabled'}></textarea>
+    <button class="btn block" style="margin-top:10px" ${hasKey() ? '' : 'disabled'}>Estimate</button></form>
+    <ul class="results" id="af-res"></ul>`;
+  if (mode === 'recipe') {
+    if (!db.recipes.length) return `<p class="muted">No recipes saved yet.</p>`;
+    return `<ul class="results">${db.recipes.map((r) => `
+      <li><div class="grow"><b>${esc(r.title)}</b><span>${macroLine(r.macros)} per serving</span></div><button class="btn sm ghost" onclick="K.logRecipe('${r.id}')">Log</button></li>`).join('')}</ul>`;
+  }
+  return `
+    <form onsubmit="K.quickAdd(event)">
+      <label class="field"><span>Name</span><input name="name" class="input" placeholder="Protein shake" required></label>
+      <div class="grid4">
+        <label class="field"><span>Cal</span><input name="cal" class="input" inputmode="decimal"></label>
+        <label class="field"><span>Protein</span><input name="p" class="input" inputmode="decimal"></label>
+        <label class="field"><span>Carbs</span><input name="c" class="input" inputmode="decimal"></label>
+        <label class="field"><span>Fat</span><input name="f" class="input" inputmode="decimal"></label>
+      </div>
+      <label class="field"><span>Fiber (optional)</span><input name="fiber" class="input" inputmode="decimal"></label>
+      <button class="btn block">Log it</button>
+    </form>`;
+}
+const macroLine = (m = {}) => `${r0(m.cal)} cal · P ${r0(m.p)} · C ${r0(m.c)} · F ${r0(m.f)}`;
+
+let lastItems = [];
+function renderItems(items, el) {
+  lastItems = items;
+  el.innerHTML = items.length ? items.map((it, i) => `
+    <li><div class="grow"><b>${esc(it.name)}</b><span>${esc([it.restaurant || it.brand, it.serving].filter(Boolean).join(' · '))}${it.restaurant || it.serving ? '<br>' : ''}${macroLine(it)}${db.settings.gf && it.gluten && it.gluten !== 'unknown' ? ' · ' + esc(it.gluten === 'contains' ? 'has gluten' : it.gluten) : ''}</span></div>
+    <button class="btn sm ghost" onclick="K.logItem(${i})">Log</button></li>`).join('') : `<li class="muted">No matches.</li>`;
+}
+
+// ---------- RECIPES ----------
+function vRecipes() {
+  const q = state.recipeQ.toLowerCase();
+  let rs = db.recipes.slice().sort((a, b) => (b.created || 0) - (a.created || 0));
+  if (q) rs = rs.filter((r) => (r.title + ' ' + (r.ingredients || []).map((i) => i.name).join(' ')).toLowerCase().includes(q));
+  if (state.gfOnly) rs = rs.filter((r) => recipeGF(r) === 'gf');
+  if (!db.recipes.length) return `
+    <div class="empty"><h3>Your recipe box is empty</h3><p>Paste a link, snap a screenshot or cookbook page, or type one in.</p>
+    <button class="btn accent" onclick="K.addRecipe()">Add a recipe</button></div>`;
+  return `
+  <div class="toolbar">
+    <div class="search grow"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+    <input class="input" placeholder="Search recipes or ingredients" value="${esc(state.recipeQ)}" oninput="K.rq(this.value)"></div>
+    ${db.settings.gf ? `<button class="btn sm ${state.gfOnly ? '' : 'ghost'}" onclick="K.gfOnly()">GF</button>` : ''}
+  </div>
+  <div class="rlist" id="rlist">${rs.map(rCard).join('') || '<p class="muted">No matches.</p>'}</div>`;
+}
+const rCard = (r) => `
+  <button class="rcard" onclick="K.openRecipe('${r.id}')">
+    <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}</div>
+    <div class="grow"><h3>${esc(r.title)}</h3>
+      <div class="meta">${r.macros?.cal ? `<span>${r.macros.cal | 0} cal</span><span>${r0(r.macros.p)}g protein</span>` : '<span>No macros yet</span>'}${r.time ? `<span>${esc(r.time)}</span>` : ''}${gfChip(r)}</div>
+    </div>
+  </button>`;
+
+function addRecipeSheet() {
+  const lockCls = hasKey() ? '' : 'locked';
+  openSheet('Add a recipe', `
+    <div class="add-grid">
+      <button class="add-tile ${lockCls}" onclick="K.importLink()"><b>From a link</b><span>Any recipe website</span></button>
+      <button class="add-tile ${lockCls}" onclick="K.importShots()"><b>From screenshots</b><span>Photos, cookbook pages, social posts</span></button>
+      <button class="add-tile ${lockCls}" onclick="K.importText()"><b>Paste text</b><span>Copied from anywhere</span></button>
+      <button class="add-tile" onclick="K.editRecipe()"><b>Type it in</b><span>Write your own</span></button>
+    </div>
+    ${hasKey() ? '' : `<div class="note" style="margin-top:14px">Link, screenshot and paste import use Claude. Add your API key in <b>Settings</b> to turn them on.</div>`}`);
+}
+function needKey() { if (hasKey()) return false; closeSheet(); go('settings'); toast('Add your API key first'); return true; }
+
+async function runImport(content, tools, label) {
+  $('#sheet').querySelector('#imp-body').innerHTML = loading(label);
+  try {
+    const out = parseJSON(await claude(content, { system: RECIPE_SYS, tools, max: 6000 }));
+    if (out.error) throw new Error(out.error);
+    const r = normalizeRecipe(out);
+    editRecipeSheet(r, true);
+  } catch (e) {
+    $('#sheet').querySelector('#imp-body').innerHTML = `<div class="note">${esc(e.message)}</div>`;
+  }
+}
+function normalizeRecipe(o) {
+  return {
+    id: o.id || uid(), title: o.title || 'Untitled', servings: +o.servings || 1, time: o.time || '',
+    ingredients: (o.ingredients || []).map((i) => ({
+      qty: parseQty(i.qty), unit: UNITS[i.unit] || i.unit || '', name: i.name || '',
+      aisle: AISLES.includes(i.aisle) ? i.aisle : guessAisle(i.name || ''),
+      gluten: ['yes', 'maybe', 'no'].includes(i.gluten) ? i.gluten : glutenCheck(i.name), swap: i.swap || '',
+    })),
+    steps: (o.steps || []).filter(Boolean),
+    macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
+    source: o.source || '', notes: o.notes || '', created: o.created || Date.now(),
+  };
+}
+
+let shotFiles = [];
+const K = window.K = {
+  // nav
+  go,
+  day(n) { const k = addDays(state.day, n); if (k > today()) return; state.day = k; render(); },
+  // food log
+  addFood(mode) { addFoodSheet(mode); },
+  unlog(id) { const k = state.day; db.log[k] = (db.log[k] || []).filter((e) => e.id !== id); save(); render(); },
+  async offSearch(ev) {
+    ev.preventDefault(); const q = $('#af-q').value.trim(); if (!q) return;
+    const el = $('#af-res'); el.innerHTML = `<li>${loading('Searching…')}</li>`;
+    try {
+      const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=product_name,brands,serving_size,nutriments,allergens_tags`;
+      const d = await (await fetch(url)).json();
+      const items = (d.products || []).filter((p) => p.product_name && p.nutriments).map((p) => {
+        const n = p.nutriments, srv = n['energy-kcal_serving'] != null;
+        const g = (k) => srv ? n[k + '_serving'] : n[k + '_100g'];
+        return {
+          name: p.product_name, brand: p.brands?.split(',')[0] || '', serving: srv ? (p.serving_size || '1 serving') : '100 g',
+          cal: g('energy-kcal'), p: g('proteins'), c: g('carbohydrates'), f: g('fat'), fiber: g('fiber'),
+          gluten: (p.allergens_tags || []).some((a) => /gluten|wheat/.test(a)) ? 'contains' : 'unknown',
+        };
+      }).filter((i) => i.cal != null).slice(0, 12);
+      renderItems(items, el);
+    } catch { el.innerHTML = `<li class="muted">Search isn't reachable right now.</li>`; }
+  },
+  async restSearch(ev) {
+    ev.preventDefault(); const q = $('#af-q').value.trim(); if (!q || needKey()) return;
+    const el = $('#af-res'); el.innerHTML = `<li>${loading('Looking up nutrition…')}</li>`;
+    try {
+      const txt = await claude(`Find the official published nutrition facts for this restaurant / fast-food order: "${q}". Search the restaurant's own nutrition page or a reliable nutrition database. Return up to 5 best-matching menu items (include common size/variant options). Respond with ONLY JSON: ${ITEMS_SHAPE}`,
+        { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4 }], max: 3000 });
+      renderItems(parseJSON(txt).items || [], el);
+    } catch (e) { el.innerHTML = `<li class="muted">${esc(e.message)}</li>`; }
+  },
+  async describe(ev) {
+    ev.preventDefault(); const q = $('#af-q').value.trim(); if (!q || needKey()) return;
+    const el = $('#af-res'); el.innerHTML = `<li>${loading('Estimating…')}</li>`;
+    try {
+      const txt = await claude(`Estimate nutrition for what I ate: "${q}". Split it into separate items with realistic portions using standard USDA-style values. Respond with ONLY JSON: ${ITEMS_SHAPE}`, { max: 2000 });
+      const items = parseJSON(txt).items || [];
+      renderItems(items, el);
+      if (items.length > 1) el.insertAdjacentHTML('beforeend', `<li><button class="btn block" onclick="K.logAll()">Log all ${items.length}</button></li>`);
+    } catch (e) { el.innerHTML = `<li class="muted">${esc(e.message)}</li>`; }
+  },
+  logItem(i) {
+    const it = lastItems[i]; if (!it) return;
+    logEntry({ name: it.name, sub: [it.restaurant || it.brand, it.serving].filter(Boolean).join(' · '), cal: r0(it.cal), p: r1(it.p), c: r1(it.c), f: r1(it.f), fiber: r1(it.fiber) });
+    toast('Logged'); render();
+  },
+  logAll() { lastItems.forEach((_, i) => { const it = lastItems[i]; logEntry({ name: it.name, sub: it.serving || '', cal: r0(it.cal), p: r1(it.p), c: r1(it.c), f: r1(it.f), fiber: r1(it.fiber) }); }); closeSheet(); toast('Logged'); render(); },
+  logRecipe(id, servings = 1) {
+    const r = db.recipes.find((x) => x.id === id); if (!r) return;
+    if (!r.macros) { toast('This recipe has no macros yet'); return; }
+    const m = r.macros;
+    logEntry({ name: r.title, sub: servings === 1 ? '1 serving' : `${fmtQty(servings)} servings`, cal: r0(m.cal * servings), p: r1(m.p * servings), c: r1(m.c * servings), f: r1(m.f * servings), fiber: r1((m.fiber || 0) * servings) }, today());
+    closeSheet(); toast('Logged to today'); render();
+  },
+  quickAdd(ev) {
+    ev.preventDefault(); const f = new FormData(ev.target);
+    logEntry({ name: f.get('name'), sub: 'Quick add', cal: r0(f.get('cal')), p: r1(f.get('p')), c: r1(f.get('c')), f: r1(f.get('f')), fiber: r1(f.get('fiber')) });
+    closeSheet(); toast('Logged'); render();
+  },
+  toggleFast() {
+    db.fast = db.fast.mode === 'fasting' ? { mode: 'eating', since: Date.now() } : { mode: 'fasting', since: Date.now() };
+    save(); render();
+  },
+
+  // recipes
+  rq(v) { state.recipeQ = v; const el = $('#rlist'); const html = vRecipes(); const tmp = document.createElement('div'); tmp.innerHTML = html; const nl = tmp.querySelector('#rlist'); if (el && nl) el.innerHTML = nl.innerHTML; },
+  gfOnly() { state.gfOnly = !state.gfOnly; render(); },
+  addRecipe() { addRecipeSheet(); },
+  importLink() {
+    if (needKey()) return;
+    openSheet('From a link', `
+      <form onsubmit="K.doLink(event)"><input id="imp-url" class="input" type="url" placeholder="https://…" required autofocus>
+      <button class="btn block" style="margin-top:10px">Import</button></form><div id="imp-body"></div>`);
+  },
+  doLink(ev) {
+    ev.preventDefault(); const u = $('#imp-url').value.trim();
+    runImport(`Fetch this page and extract the recipe from it: ${u}\nUse the page's own ingredient list and steps. Put the URL in "source".`,
+      [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 3 }], 'Reading the recipe…');
+  },
+  importShots() {
+    if (needKey()) return; shotFiles = [];
+    openSheet('From screenshots', `
+      <label class="drop">Tap to choose photos or screenshots<br><span class="small">Several pages of one recipe is fine</span>
+      <input type="file" accept="image/*" multiple onchange="K.pickShots(this.files)"></label>
+      <div class="previews" id="imp-prev"></div>
+      <button class="btn block" style="margin-top:14px" id="imp-go" disabled onclick="K.doShots()">Import</button>
+      <div id="imp-body"></div>`);
+  },
+  async pickShots(files) {
+    shotFiles = [];
+    for (const f of [...files].slice(0, 6)) shotFiles.push(await shrinkImage(f));
+    $('#imp-prev').innerHTML = shotFiles.map((s) => `<img src="${s.url}" alt="">`).join('');
+    $('#imp-go').disabled = !shotFiles.length;
+  },
+  doShots() {
+    if (!shotFiles.length) return;
+    const content = [...shotFiles.map((s) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s.data } })),
+      { type: 'text', text: 'These images show one recipe (screenshots, photos or cookbook pages, in order). Extract it.' }];
+    runImport(content, null, 'Reading your screenshots…');
+  },
+  importText() {
+    if (needKey()) return;
+    openSheet('Paste text', `
+      <form onsubmit="K.doText(event)"><textarea id="imp-txt" class="input" style="min-height:200px" placeholder="Paste the recipe here" required></textarea>
+      <button class="btn block" style="margin-top:10px">Import</button></form><div id="imp-body"></div>`);
+  },
+  doText(ev) { ev.preventDefault(); runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
+
+  openRecipe(id, mult) { recipeSheet(id, mult); },
+  scale(id, d) { const r = db.recipes.find((x) => x.id === id); curServ = Math.max(1, curServ + d); recipeSheet(id, curServ / r.servings, true); },
+  editRecipe(id) { editRecipeSheet(id ? db.recipes.find((r) => r.id === id) : null); },
+  saveRecipe(ev, id, fromImport) {
+    ev.preventDefault(); const f = new FormData(ev.target);
+    const prev = db.recipes.find((r) => r.id === id) || pending || {};
+    const ingredients = String(f.get('ing')).split('\n').map((l) => {
+      const p = parseIngLine(l); if (!p) return null;
+      const old = (prev.ingredients || []).find((i) => ingText(i) === l.trim() || i.name === p.name);
+      return old ? { ...p, aisle: old.aisle || p.aisle, gluten: old.gluten || p.gluten, swap: old.swap || '' } : p;
+    }).filter(Boolean);
+    const num = (k) => (f.get(k) === '' ? null : +f.get(k));
+    const hasM = ['cal', 'p', 'c', 'f'].some((k) => f.get(k) !== '');
+    const r = {
+      ...prev, id: id || prev.id || uid(), title: f.get('title').trim() || 'Untitled', servings: +f.get('servings') || 1,
+      time: f.get('time'), ingredients, steps: String(f.get('steps')).split('\n').map((s) => s.replace(/^\d+[.)]\s*/, '').trim()).filter(Boolean),
+      macros: hasM ? { cal: num('cal') || 0, p: num('p') || 0, c: num('c') || 0, f: num('f') || 0, fiber: num('fiber') || 0 } : null,
+      source: f.get('source'), created: prev.created || Date.now(),
+    };
+    const i = db.recipes.findIndex((x) => x.id === r.id);
+    if (i >= 0) db.recipes[i] = r; else db.recipes.push(r);
+    pending = null; save(); toast('Saved'); if (tab !== 'recipes') go('recipes'); else render();
+    recipeSheet(r.id);
+  },
+  async estimate(id) {
+    const r = db.recipes.find((x) => x.id === id); if (!r || needKey()) return;
+    const btn = $('#est-btn'); if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Estimating'; }
+    try {
+      const txt = await claude(`Estimate nutrition PER SERVING for this recipe (${r.servings} servings) using standard USDA-style values.\nIngredients:\n${r.ingredients.map((i) => '- ' + ingText(i)).join('\n')}\nRespond with ONLY JSON: {"cal":number,"p":number,"c":number,"f":number,"fiber":number}`, { max: 500 });
+      const m = parseJSON(txt);
+      r.macros = { cal: r0(m.cal), p: r1(m.p), c: r1(m.c), f: r1(m.f), fiber: r1(m.fiber) }; save(); render(); recipeSheet(id);
+    } catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Estimate macros'; } }
+  },
+  delRecipe(id) {
+    if (!confirm('Delete this recipe?')) return;
+    db.recipes = db.recipes.filter((r) => r.id !== id);
+    for (const k in db.plan) db.plan[k] = db.plan[k].filter((m) => m.recipeId !== id);
+    save(); closeSheet(); render(); toast('Deleted');
+  },
+  toList(id, mult = 1) { const r = db.recipes.find((x) => x.id === id); addToList(r, mult); save(); toast(`Added ${r.ingredients.length} items to groceries`); },
+  planPick(id) {
+    const days = [...Array(7)].map((_, i) => addDays(today(), i));
+    openSheet('Plan it for…', `<ul class="results">${days.map((d) => `
+      <li><div class="grow"><b>${fmtDay(d, { weekday: 'long' })}</b><span>${fmtDay(d, { month: 'short', day: 'numeric' })}</span></div><button class="btn sm ghost" onclick="K.planAdd('${d}','${id}')">Add</button></li>`).join('')}</ul>`);
+  },
+
+  // plan
+  week(n) { state.weekOff += n; render(); },
+  planAdd(day, recipeId) {
+    if (!recipeId) {
+      if (!db.recipes.length) { toast('Add a recipe first'); return; }
+      openSheet(fmtDay(day), `<ul class="results">${db.recipes.map((r) => `
+        <li><div class="grow"><b>${esc(r.title)}</b><span>${r.macros ? macroLine(r.macros) : 'No macros yet'}</span></div><button class="btn sm ghost" onclick="K.planAdd('${day}','${r.id}')">Add</button></li>`).join('')}</ul>`);
+      return;
+    }
+    (db.plan[day] ||= []).push({ id: uid(), recipeId }); save(); closeSheet(); toast(`Planned for ${fmtDay(day, { weekday: 'long' })}`); if (tab === 'plan') render();
+  },
+  planDel(day, id) { db.plan[day] = (db.plan[day] || []).filter((m) => m.id !== id); save(); render(); },
+  weekToList() {
+    const days = weekDays(); let n = 0;
+    days.forEach((d) => (db.plan[d] || []).forEach((m) => { const r = db.recipes.find((x) => x.id === m.recipeId); if (r) { addToList(r, 1); n++; } }));
+    save(); toast(n ? `Added ${n} recipe${n > 1 ? 's' : ''} to groceries` : 'Nothing planned this week');
+  },
+
+  // list
+  listAdd(ev) {
+    ev.preventDefault(); const v = $('#li-new').value.trim(); if (!v) return;
+    const p = parseIngLine(v); mergeItem({ ...p, from: [] }); save(); render(); setTimeout(() => $('#li-new')?.focus(), 0);
+  },
+  check(id) { const it = db.list.find((x) => x.id === id); if (it) it.done = !it.done; save(); render(); },
+  listMenu() {
+    openSheet('Groceries', `
+      <div style="display:grid;gap:10px">
+        <button class="btn ghost block" onclick="K.clearDone()">Clear checked items</button>
+        <button class="btn ghost block" onclick="K.shareList()">Share or copy list</button>
+        <button class="btn ghost block" onclick="K.clearList()">Clear everything</button>
+      </div>`);
+  },
+  clearDone() { db.list = db.list.filter((x) => !x.done); save(); closeSheet(); render(); },
+  clearList() { if (!confirm('Clear the whole grocery list?')) return; db.list = []; save(); closeSheet(); render(); },
+  async shareList() {
+    const by = groupList(db.list.filter((x) => !x.done));
+    const text = Object.entries(by).map(([a, items]) => `${a}\n${items.map((i) => `- ${ingText(i)}`).join('\n')}`).join('\n\n');
+    try { if (navigator.share) await navigator.share({ title: 'Groceries', text }); else { await navigator.clipboard.writeText(text); toast('Copied'); } } catch {}
+    closeSheet();
+  },
+
+  // settings
+  set(path, v) {
+    const s = db.settings, parts = path.split('.');
+    let o = s; while (parts.length > 1) o = o[parts.shift()];
+    o[parts[0]] = typeof o[parts[0]] === 'number' ? +v : typeof o[parts[0]] === 'boolean' ? !!v : v;
+    save();
+  },
+  saveKey() { db.settings.apiKey = $('#key').value.trim(); save(); render(); toast(db.settings.apiKey ? 'Key saved on this device' : 'Key removed'); },
+  async testKey() {
+    const b = $('#test-btn'); b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+    try { await claude('Reply with the word ok.', { max: 10 }); toast('Connected ✓'); }
+    catch (e) { toast(e.message); }
+    b.disabled = false; b.textContent = 'Test';
+  },
+  async exportData() {
+    const blob = new Blob([JSON.stringify({ ...db, settings: { ...db.settings, apiKey: '' } }, null, 1)], { type: 'application/json' });
+    const name = `kitchen-backup-${today()}.json`;
+    const file = new File([blob], name, { type: 'application/json' });
+    try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Kitchen backup' }); return; } } catch { return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  },
+  importData(files) {
+    const f = files[0]; if (!f) return;
+    f.text().then((t) => {
+      const d = JSON.parse(t); if (!d.recipes) throw 0;
+      if (!confirm(`Restore ${d.recipes.length} recipes and your logs? This replaces what's on this device.`)) return;
+      const key = db.settings.apiKey; db = Object.assign(defaults(), d); db.settings = Object.assign(defaults().settings, d.settings, { apiKey: key });
+      save(); render(); toast('Restored');
+    }).catch(() => toast("That file isn't a Kitchen backup"));
+  },
+  wipe() { if (!confirm('Erase everything on this device?')) return; localStorage.removeItem(KEY); db = defaults(); save(); render(); },
+};
+
+let pending = null, curServ = 1;
+function recipeSheet(id, mult = 1, keep) {
+  const r = db.recipes.find((x) => x.id === id); if (!r) return;
+  if (!keep) curServ = r.servings;
+  mult = curServ / r.servings;
+  const m = r.macros, gfs = recipeGF(r);
+  const flagged = r.ingredients.filter((i) => (i.gluten || glutenCheck(i.name)) !== 'no');
+  openSheet('', `
+    <div class="rhead"><div class="chips">${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
+      <h2>${esc(r.title)}</h2>
+      ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
+    </div>
+    ${m ? `<div class="mstrip"><div><b>${r0(m.cal)}</b><span>cal</span></div><div><b>${r0(m.p)}g</b><span>protein</span></div><div><b>${r0(m.c)}g</b><span>carbs${m.fiber ? ` · ${r0(Math.max(0, m.c - m.fiber))} net` : ''}</span></div><div><b>${r0(m.f)}g</b><span>fat</span></div></div>
+      <p class="small muted" style="margin:-8px 0 0">Per serving${r.servings > 1 ? ` · makes ${r.servings}` : ''}</p>`
+      : `<div class="note" style="margin:16px 0">No macros yet. ${hasKey() ? '' : 'Add them by editing, or add an API key to estimate automatically.'}</div>
+         ${hasKey() ? `<button class="btn block" id="est-btn" onclick="K.estimate('${r.id}')">Estimate macros</button>` : ''}`}
+    <div class="actions">
+      <button class="btn" onclick="K.logRecipe('${r.id}')">Log a serving</button>
+      <button class="btn ghost" onclick="K.toList('${r.id}', ${mult})">Add to list</button>
+      <button class="btn ghost" onclick="K.planPick('${r.id}')">Plan it</button>
+      <button class="btn ghost" onclick="K.editRecipe('${r.id}')">Edit</button>
+    </div>
+    <div class="label">Ingredients
+      <span class="servings"><button onclick="K.scale('${r.id}',-1)">−</button><span class="small">${curServ} serving${curServ > 1 ? 's' : ''}</span><button onclick="K.scale('${r.id}',1)">+</button></span>
+    </div>
+    <ul class="ing">${r.ingredients.map((i) => {
+      const g = db.settings.gf ? (i.gluten || glutenCheck(i.name)) : 'no';
+      return `<li class="${g !== 'no' ? 'flag' : ''}"><span class="q">${esc([fmtQty(i.qty != null ? i.qty * mult : null), i.unit].filter(Boolean).join(' '))}</span>
+        <span class="n">${esc(i.name)}${g !== 'no' ? `<span class="swap">${g === 'yes' ? 'Contains gluten' : 'May contain gluten'}${i.swap ? ' — try ' + esc(i.swap) : ''}</span>` : ''}</span></li>`;
+    }).join('')}</ul>
+    ${db.settings.gf && gfs === 'gf' && r.ingredients.length ? `<div class="note ok">No gluten ingredients spotted. Still check labels on packaged items.</div>` : ''}
+    ${r.steps.length ? `<div class="label">Steps</div><ol class="steps">${r.steps.map((s) => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}
+    ${r.notes ? `<p class="small muted">${esc(r.notes)}</p>` : ''}
+    <div class="hr"></div>
+    <button class="link" style="color:var(--ink-3)" onclick="K.delRecipe('${r.id}')">Delete recipe</button>
+  `);
+}
+
+function editRecipeSheet(r, fromImport) {
+  const isNew = !r || fromImport;
+  if (fromImport) pending = r;
+  r = r || { title: '', servings: 2, time: '', ingredients: [], steps: [], macros: null, source: '' };
+  const m = r.macros || {};
+  const id = fromImport ? '' : r.id || '';
+  openSheet(fromImport ? 'Check it over' : isNew ? 'New recipe' : 'Edit recipe', `
+    ${fromImport ? `<p class="small muted" style="margin-top:-6px">Imported. Fix anything that looks off, then save.</p>` : ''}
+    <form onsubmit="K.saveRecipe(event,'${id}',${!!fromImport})">
+      <label class="field"><span>Title</span><input name="title" class="input" value="${esc(r.title)}" required></label>
+      <div class="grid2">
+        <label class="field"><span>Servings</span><input name="servings" class="input" inputmode="numeric" value="${esc(r.servings)}"></label>
+        <label class="field"><span>Time</span><input name="time" class="input" value="${esc(r.time)}" placeholder="30 min"></label>
+      </div>
+      <label class="field"><span>Ingredients — one per line</span><textarea name="ing" class="input" style="min-height:170px" placeholder="1 lb chicken thighs&#10;2 tbsp olive oil&#10;3 cloves garlic">${esc(r.ingredients.map((i) => ingText(i)).join('\n'))}</textarea></label>
+      <label class="field"><span>Steps — one per line</span><textarea name="steps" class="input" placeholder="Season the chicken…">${esc(r.steps.join('\n'))}</textarea></label>
+      <span class="small muted">Macros per serving${hasKey() ? ' — leave blank and tap Estimate after saving' : ''}</span>
+      <div class="grid4" style="margin-top:6px">
+        <label class="field"><span>Cal</span><input name="cal" class="input" inputmode="decimal" value="${m.cal ?? ''}"></label>
+        <label class="field"><span>Protein</span><input name="p" class="input" inputmode="decimal" value="${m.p ?? ''}"></label>
+        <label class="field"><span>Carbs</span><input name="c" class="input" inputmode="decimal" value="${m.c ?? ''}"></label>
+        <label class="field"><span>Fat</span><input name="f" class="input" inputmode="decimal" value="${m.f ?? ''}"></label>
+      </div>
+      <div class="grid2">
+        <label class="field"><span>Fiber</span><input name="fiber" class="input" inputmode="decimal" value="${m.fiber ?? ''}"></label>
+        <label class="field"><span>Source</span><input name="source" class="input" value="${esc(r.source)}" placeholder="Link or cookbook"></label>
+      </div>
+      <button class="btn accent block">Save recipe</button>
+    </form>`);
+}
+
+// ---------- PLAN ----------
+function weekDays() {
+  const d = new Date(today() + 'T12:00:00'); const dow = (d.getDay() + 6) % 7;
+  const mon = addDays(today(), -dow + state.weekOff * 7);
+  return [...Array(7)].map((_, i) => addDays(mon, i));
+}
+function vPlan() {
+  const days = weekDays(), t = today();
+  let tot = { cal: 0, n: 0 };
+  const html = days.map((d) => {
+    const meals = (db.plan[d] || []).map((m) => ({ ...m, r: db.recipes.find((x) => x.id === m.recipeId) })).filter((m) => m.r);
+    meals.forEach((m) => { tot.n++; });
+    return `<div class="day"><div class="dh"><span class="dn ${d === t ? 'today' : ''}">${fmtDay(d, { weekday: 'long' })}</span>
+      <button class="link" onclick="K.planAdd('${d}')">+ Add</button></div>
+      ${meals.length ? `<div class="meals">${meals.map((m) => `<div class="meal"><span class="grow" onclick="K.openRecipe('${m.r.id}')">${esc(m.r.title)}${m.r.macros ? `<span class="small muted"> · ${r0(m.r.macros.cal)} cal</span>` : ''}</span><button class="x" onclick="K.planDel('${d}','${m.id}')" aria-label="Remove">×</button></div>`).join('')}</div>` : ''}
+    </div>`;
+  }).join('');
+  return `
+  <div class="date-nav"><button onclick="K.week(-1)">‹</button><span class="d">${fmtDay(days[0], { month: 'short', day: 'numeric' })} – ${fmtDay(days[6], { month: 'short', day: 'numeric' })}</span><button onclick="K.week(1)">›</button></div>
+  ${html}
+  <button class="btn block" style="margin-top:22px" onclick="K.weekToList()" ${tot.n ? '' : 'disabled'}>Add this week to groceries</button>`;
+}
+
+// ---------- LIST ----------
+const normName = (n) => String(n).toLowerCase().replace(/\(.*?\)/g, '').replace(/,.*$/, '').replace(/\b(fresh|large|small|medium|chopped|diced|minced|sliced|optional)\b/g, '').replace(/\s+/g, ' ').trim().replace(/(es|s)$/, '');
+function mergeItem(it) {
+  const k = normName(it.name) + '|' + (it.unit || '');
+  const ex = db.list.find((x) => !x.done && normName(x.name) + '|' + (x.unit || '') === k);
+  if (ex) {
+    if (ex.qty != null && it.qty != null) ex.qty += it.qty; else if (it.qty != null && ex.qty == null) ex.qty = it.qty;
+    ex.from = [...new Set([...(ex.from || []), ...(it.from || [])])];
+  } else db.list.push({ id: uid(), name: it.name, qty: it.qty ?? null, unit: it.unit || '', aisle: it.aisle || guessAisle(it.name), done: false, from: it.from || [] });
+}
+function addToList(r, mult = 1) {
+  r.ingredients.forEach((i) => mergeItem({ ...i, qty: i.qty != null ? i.qty * mult : null, from: [r.title] }));
+}
+function groupList(items) {
+  const by = {}; items.forEach((i) => (by[i.aisle || 'Other'] ||= []).push(i));
+  return Object.fromEntries(AISLES.filter((a) => by[a]).map((a) => [a, by[a].sort((x, y) => x.name.localeCompare(y.name))]));
+}
+function vList() {
+  const open = db.list.filter((x) => !x.done), done = db.list.filter((x) => x.done);
+  const row = (i) => `<div class="li ${i.done ? 'done' : ''}"><button class="ck" onclick="K.check('${i.id}')" aria-label="Check"></button>
+    <div class="tx">${esc(i.name)}${i.from?.length ? `<span class="from">${esc(i.from.join(', '))}</span>` : ''}</div>
+    <span class="q">${esc([fmtQty(i.qty), i.unit].filter(Boolean).join(' '))}</span></div>`;
+  return `
+  <form class="addrow" onsubmit="K.listAdd(event)"><input id="li-new" class="input" placeholder="Add an item (e.g. 2 lb ground turkey)" enterkeyhint="done"><button class="btn">Add</button></form>
+  ${!db.list.length ? `<div class="empty"><h3>Nothing to buy</h3><p>Open a recipe and tap <b>Add to list</b>, or plan your week and add it all at once.</p></div>` : ''}
+  ${Object.entries(groupList(open)).map(([a, items]) => `<div class="label">${esc(a)}</div>${items.map(row).join('')}`).join('')}
+  ${done.length ? `<div class="label">In the cart · ${done.length} <button class="link" onclick="K.clearDone()">Clear</button></div>${done.map(row).join('')}` : ''}`;
+}
+
+// ---------- SETTINGS ----------
+function vSettings() {
+  const s = db.settings, T = s.targets;
+  const masked = s.apiKey ? s.apiKey.slice(0, 10) + '…' + s.apiKey.slice(-4) : '';
+  return `
+  <div class="label" style="margin-top:6px">Daily targets</div>
+  <div class="grid4">
+    ${[['cal', 'Calories'], ['p', 'Protein g'], ['c', 'Carbs g'], ['f', 'Fat g']].map(([k, n]) => `<label class="field"><span>${n}</span><input class="input" inputmode="numeric" value="${T[k]}" onchange="K.set('targets.${k}', this.value)"></label>`).join('')}
+  </div>
+  <label class="row" style="justify-content:space-between;padding:6px 0"><span>Show net carbs</span><input type="checkbox" ${s.showNet ? 'checked' : ''} onchange="K.set('showNet', this.checked)"></label>
+
+  <div class="label">Eating style</div>
+  <label class="row" style="justify-content:space-between;padding:6px 0"><span>Gluten-friendly flags<br><span class="small muted">Mark gluten in recipes and suggest swaps</span></span><input type="checkbox" ${s.gf ? 'checked' : ''} onchange="K.set('gf', this.checked)"></label>
+  <label class="field" style="margin-top:10px"><span>Fasting schedule</span>
+    <select class="input" onchange="K.set('fastHours', this.value)">${[12, 14, 16, 18, 20].map((h) => `<option value="${h}" ${+s.fastHours === h ? 'selected' : ''}>${h}:${24 - h}</option>`).join('')}</select></label>
+
+  <div class="label">Claude (smart import)</div>
+  <p class="small muted" style="margin-top:0">Turns on link and screenshot import, restaurant lookups and macro estimates. Get a key at console.anthropic.com → API Keys. It's stored only on this device.</p>
+  ${s.apiKey ? `<div class="row"><span class="grow" style="font-family:ui-monospace,monospace;font-size:14px">${esc(masked)}</span><button class="btn sm ghost" id="test-btn" onclick="K.testKey()">Test</button><button class="btn sm ghost" onclick="document.getElementById('key').value='';K.saveKey()">Remove</button></div><input id="key" type="hidden" value="">`
+    : `<div class="row"><input id="key" class="input grow" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="btn" onclick="K.saveKey()">Save</button></div>`}
+  <label class="field" style="margin-top:12px"><span>Model</span>
+    <select class="input" onchange="K.set('model', this.value)">
+      ${[['claude-sonnet-5-5', 'Sonnet 5.5 — recommended'], ['claude-haiku-5-5', 'Haiku 5.5 — cheapest'], ['claude-opus-5-5', 'Opus 5.5 — most accurate']].map(([v, n]) => `<option value="${v}" ${s.model === v ? 'selected' : ''}>${n}</option>`).join('')}
+    </select></label>
+
+  <div class="label">Your data</div>
+  <p class="small muted" style="margin-top:0">Everything is saved on this phone. Export a backup now and then, or to move to a new device.</p>
+  <div class="grid2">
+    <button class="btn ghost" onclick="K.exportData()">Export backup</button>
+    <label class="btn ghost">Restore<input type="file" accept="application/json,.json" hidden onchange="K.importData(this.files)"></label>
+  </div>
+  <button class="link" style="color:var(--ink-3);margin-top:22px" onclick="K.wipe()">Erase all data</button>
+  <p class="small muted" style="margin-top:28px">${db.recipes.length} recipes · ${Object.values(db.log).reduce((a, l) => a + l.length, 0)} log entries</p>`;
+}
+
+// ---------- boot ----------
+render();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'today') { if (state.day > today()) state.day = today(); render(); } });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
