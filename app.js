@@ -9,12 +9,14 @@ const KEY = 'kitchen.v1';
 const defaults = () => ({
   recipes: [],
   log: {},          // 'YYYY-MM-DD' -> [entry]
+  weights: [],      // [{d:'YYYY-MM-DD', lb}]
   plan: {},         // 'YYYY-MM-DD' -> [{id, recipeId}]
   list: [],         // [{id, name, qty, unit, aisle, done, from:[]}]
   fast: { mode: 'eating', since: null },
   settings: {
     apiKey: '', model: 'claude-sonnet-5-5',
-    targets: { cal: 2000, p: 150, c: 150, f: 70 },
+    targets: { cal: 1950, p: 165, c: 175, f: 65, fiber: 30 },
+    profile: { birthday: '1992-12-06', heightIn: 69, startWeight: 187, goalWeight: 165, activity: 1.375, pace: 1 },
     fastHours: 18, gf: true, showNet: true, usdaKey: '', proxy: '',
   },
 });
@@ -23,6 +25,14 @@ try { db = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}
 catch { db = defaults(); }
 db.settings = Object.assign(defaults().settings, db.settings || {});
 db.settings.targets = Object.assign(defaults().settings.targets, db.settings.targets || {});
+db.settings.profile = Object.assign(defaults().settings.profile, db.settings.profile || {});
+db.weights ||= [];
+if ((db.migr || 0) < 2) { // one-time: swap the original placeholder targets for Drake's plan
+  const t = db.settings.targets;
+  if (+t.cal === 2000 && +t.p === 150 && +t.c === 150 && +t.f === 70) Object.assign(t, { cal: 1950, p: 165, c: 175, f: 65 });
+  if (t.fiber == null) t.fiber = 30;
+  db.migr = 2;
+}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('Storage is full — export a backup'); } };
 
 // ---------- utils ----------
@@ -36,6 +46,19 @@ const today = () => dkey(new Date());
 const addDays = (k, n) => { const d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() + n); return dkey(d); };
 const fmtDay = (k, opts = { weekday: 'long', month: 'short', day: 'numeric' }) => new Date(k + 'T12:00:00').toLocaleDateString(undefined, opts);
 const hasKey = () => !!db.settings.apiKey;
+const ageOf = (bd) => { const b = new Date(bd + 'T12:00:00'), n = new Date(); let a = n.getFullYear() - b.getFullYear(); if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) a--; return a; };
+const latestWeight = () => { const w = db.weights.slice().sort((a, b) => a.d.localeCompare(b.d)); return w.length ? w[w.length - 1].lb : +db.settings.profile.startWeight; };
+const avgWeight = () => { const cut = addDays(today(), -6), w = db.weights.filter((x) => x.d >= cut); return w.length ? w.reduce((a, x) => a + x.lb, 0) / w.length : null; };
+const rnd = (n, k) => Math.round(n / k) * k;
+function calcTargets(P = db.settings.profile, lb = latestWeight()) {
+  const kg = lb * 0.4536, cm = P.heightIn * 2.54, age = ageOf(P.birthday);
+  const bmr = 10 * kg + 6.25 * cm - 5 * age + 5; // Mifflin-St Jeor (male)
+  const tdee = bmr * +P.activity;
+  const cal = rnd(Math.max(1500, tdee - 500 * +P.pace), 50);
+  const p = rnd(+P.goalWeight, 5), f = rnd(+P.goalWeight * 0.4, 5);
+  const c = Math.max(50, rnd((cal - p * 4 - f * 9) / 4, 5));
+  return { cal, p, c, f, fiber: 30, tdee: Math.round(tdee), age };
+}
 
 let toastT;
 function toast(msg) {
@@ -252,14 +275,28 @@ function vToday() {
     ${[['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fat']].map(([m, n]) => `
       <div class="macro ${m}"><div class="t">${n}</div><div class="n">${r0(t[m])}<small> / ${r0(T[m])}g</small></div><div class="bar"><i style="width:${pct(t[m], T[m])}%"></i></div></div>`).join('')}
   </div>
-  ${db.settings.showNet ? `<div class="netline">Net carbs ${r0(Math.max(0, t.c - t.fiber))}g · Fiber ${r0(t.fiber)}g</div>` : ''}
-  ${isToday ? fastCard() : ''}
+  <div class="netline">${db.settings.showNet ? `Net carbs ${r0(Math.max(0, t.c - t.fiber))}g · ` : ''}Fiber ${r0(t.fiber)} / ${r0(T.fiber || 30)}g</div>
+  ${isToday ? fastCard() + weightCard() : ''}
   <div class="label">Logged <button class="link" onclick="K.addFood()">Add food</button></div>
   ${entries.length ? `<ul class="entries">${entries.map((e) => `
     <li class="entry"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(e.sub || '')}${e.sub ? ' · ' : ''}P ${r0(e.p)} · C ${r0(e.c)} · F ${r0(e.f)}</div></div>
     <span class="kc">${r0(e.cal)}</span><button class="x" onclick="K.unlog('${e.id}')" aria-label="Remove">×</button></li>`).join('')}</ul>`
     : `<p class="muted small">Nothing logged yet. Tap + to search a food, look up a restaurant item, or log one of your recipes.</p>`}
   `;
+}
+function weightCard() {
+  const P = db.settings.profile, now = latestWeight(), avg = avgWeight(), start = +P.startWeight, goal = +P.goalWeight;
+  const lost = start - now, togo = Math.max(0, now - goal), span = Math.max(1, start - goal);
+  const weeks = Math.ceil(togo / (+P.pace || 1));
+  const eta = togo > 0 ? fmtDay(addDays(today(), weeks * 7), { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  return `<div class="wcard">
+    <div class="row"><div class="grow"><div class="st">Weight</div>
+      <div class="tm">${r1(now)} <small>lb</small></div>
+      <div class="small muted">${togo > 0 ? `${r1(togo)} lb to ${goal}${lost > 0 ? ` · down ${r1(lost)}` : ''}` : `Goal reached 🎉`}${avg && db.weights.length > 1 ? ` · 7-day avg ${r1(avg)}` : ''}</div></div>
+      <button class="btn sm ghost" onclick="K.weighIn()">Log weight</button></div>
+    <div class="bar" style="margin-top:12px"><i style="width:${Math.min(100, Math.max(0, (lost / span) * 100))}%;background:var(--ok)"></i></div>
+    <div class="row small muted" style="justify-content:space-between;margin-top:6px"><span>${start}</span><span>${eta ? 'On pace for ' + eta : ''}</span><span>${goal}</span></div>
+  </div>`;
 }
 function fastCard() {
   return `<div class="fast" id="fast">
@@ -870,6 +907,21 @@ const K = window.K = {
       save(); render(); toast('Restored');
     }).catch(() => toast("That file isn't a Kitchen backup"));
   },
+  setP(k, v) { db.settings.profile[k] = k === 'birthday' ? v : +v; save(); render(); },
+  applyPlan() { const c = calcTargets(); Object.assign(db.settings.targets, { cal: c.cal, p: c.p, c: c.c, f: c.f }); save(); render(); toast('Targets updated'); },
+  weighIn() {
+    openSheet('Log weight', `<form onsubmit="K.saveWeight(event)">
+      <div class="grid2"><label class="field"><span>Weight (lb)</span><input id="w-lb" class="input" inputmode="decimal" value="${r1(latestWeight())}" required></label>
+      <label class="field"><span>Date</span><input id="w-d" class="input" type="date" value="${today()}" max="${today()}"></label></div>
+      <button class="btn block">Save</button></form>
+      ${db.weights.length ? `<div class="label">History</div><ul class="entries">${db.weights.slice().sort((a, b) => b.d.localeCompare(a.d)).slice(0, 30).map((w) => `<li class="entry"><div class="grow">${fmtDay(w.d, { weekday: 'short', month: 'short', day: 'numeric' })}</div><span class="kc">${r1(w.lb)} lb</span><button class="x" onclick="K.delWeight('${w.d}')">×</button></li>`).join('')}</ul>` : ''}
+      <p class="small muted">Weigh in first thing in the morning. Daily numbers bounce around — watch the 7-day average.</p>`);
+  },
+  saveWeight(ev) {
+    ev.preventDefault(); const lb = parseFloat($('#w-lb').value), d = $('#w-d').value || today(); if (!lb) return;
+    db.weights = db.weights.filter((w) => w.d !== d); db.weights.push({ d, lb }); save(); closeSheet(); render(); toast('Weight saved');
+  },
+  delWeight(d) { db.weights = db.weights.filter((w) => w.d !== d); save(); K.weighIn(); render(); },
   wipe() { if (!confirm('Erase everything on this device?')) return; localStorage.removeItem(KEY); db = defaults(); save(); render(); },
 };
 
@@ -995,14 +1047,34 @@ function vList() {
 }
 
 // ---------- SETTINGS ----------
+function goalSettings() {
+  const P = db.settings.profile, c = calcTargets();
+  const ft = Math.floor(P.heightIn / 12), inch = P.heightIn % 12;
+  return `
+  <div class="grid2">
+    <label class="field"><span>Start weight (lb)</span><input class="input" inputmode="decimal" value="${P.startWeight}" onchange="K.setP('startWeight', this.value)"></label>
+    <label class="field"><span>Goal weight (lb)</span><input class="input" inputmode="decimal" value="${P.goalWeight}" onchange="K.setP('goalWeight', this.value)"></label>
+    <label class="field"><span>Height</span><select class="input" onchange="K.setP('heightIn', this.value)">${[...Array(25)].map((_, i) => 60 + i).map((h) => `<option value="${h}" ${+P.heightIn === h ? 'selected' : ''}>${Math.floor(h / 12)}'${h % 12}"</option>`).join('')}</select></label>
+    <label class="field"><span>Birthday</span><input class="input" type="date" value="${P.birthday}" onchange="K.setP('birthday', this.value)"></label>
+  </div>
+  <label class="field"><span>Activity</span><select class="input" onchange="K.setP('activity', this.value)">
+    ${[[1.2, 'Mostly sitting'], [1.375, 'Light — walks most days'], [1.55, 'Moderate — workouts 3–5x/week'], [1.725, 'Very active']].map(([v, n]) => `<option value="${v}" ${+P.activity === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <label class="field"><span>Pace</span><select class="input" onchange="K.setP('pace', this.value)">
+    ${[[0.5, '½ lb a week'], [1, '1 lb a week'], [1.5, '1½ lb a week']].map(([v, n]) => `<option value="${v}" ${+P.pace === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <div class="note ok" style="margin-top:0">At ${r1(latestWeight())} lb, age ${c.age}, you burn about <b>${c.tdee.toLocaleString()}</b> cal/day. Plan: <b>${c.cal.toLocaleString()} cal · ${c.p}P · ${c.c}C · ${c.f}F</b>.
+    <button class="link" style="display:block;margin-top:6px" onclick="K.applyPlan()">Use these as my targets</button></div>`;
+}
 function vSettings() {
   const s = db.settings, T = s.targets;
   const masked = s.apiKey ? s.apiKey.slice(0, 10) + '…' + s.apiKey.slice(-4) : '';
   return `
-  <div class="label" style="margin-top:6px">Daily targets</div>
+  <div class="label" style="margin-top:6px">Your goal</div>
+  ${goalSettings()}
+  <div class="label">Daily targets</div>
   <div class="grid4">
     ${[['cal', 'Calories'], ['p', 'Protein g'], ['c', 'Carbs g'], ['f', 'Fat g']].map(([k, n]) => `<label class="field"><span>${n}</span><input class="input" inputmode="numeric" value="${T[k]}" onchange="K.set('targets.${k}', this.value)"></label>`).join('')}
   </div>
+  <label class="field" style="max-width:25%"><span>Fiber g</span><input class="input" inputmode="numeric" value="${T.fiber ?? 30}" onchange="K.set('targets.fiber', this.value)"></label>
   <label class="row" style="justify-content:space-between;padding:6px 0"><span>Show net carbs</span><input type="checkbox" ${s.showNet ? 'checked' : ''} onchange="K.set('showNet', this.checked)"></label>
 
   <div class="label">Eating style</div>
