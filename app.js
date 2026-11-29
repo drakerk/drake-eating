@@ -797,6 +797,34 @@ function vSettings() {
   <p class="small muted" style="margin-top:28px">${db.recipes.length} recipes · ${Object.values(db.log).reduce((a, l) => a + l.length, 0)} log entries</p>`;
 }
 
+
+// ---------- pull to refresh ----------
+(() => {
+  const el = $('#ptr'), MAX = 110, TRIG = 70;
+  let y0 = null, d = 0, busy = false;
+  const set = (px, op) => { el.style.transform = `translateY(${px}px) rotate(${px * 3}deg)`; el.style.opacity = op; };
+  window.addEventListener('touchstart', (e) => {
+    if (busy || window.scrollY > 0 || !$('#sheet-wrap').hidden || e.touches.length > 1) { y0 = null; return; }
+    y0 = e.touches[0].clientY; d = 0; el.classList.remove('anim');
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    d = Math.max(0, e.touches[0].clientY - y0);
+    if (window.scrollY > 0) { y0 = null; return; }
+    const pull = Math.min(MAX, d * 0.5);
+    set(pull - 60, Math.min(1, pull / TRIG));
+    el.classList.toggle('ready', pull >= TRIG);
+  }, { passive: true });
+  window.addEventListener('touchend', async () => {
+    if (y0 == null) return; y0 = null;
+    el.classList.add('anim');
+    if (Math.min(MAX, d * 0.5) < TRIG) { set(-70, 0); return; }
+    busy = true; el.classList.add('spin'); set(10, 1);
+    try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+    setTimeout(() => location.reload(), 350);
+  });
+})();
+
 // ---------- boot ----------
 render();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'today') { if (state.day > today()) state.day = today(); render(); } });
