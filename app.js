@@ -208,6 +208,52 @@ const UNITS = {
   cloves: 'clove', can: 'can', cans: 'can', pinch: 'pinch', dash: 'dash', slice: 'slice', slices: 'slice',
   gallon: 'gallon', gallons: 'gallon', gal: 'gallon', quart: 'quart', quarts: 'quart', qt: 'quart', dozen: 'dozen', doz: 'dozen', box: 'box', boxes: 'box', bottle: 'bottle', bottles: 'bottle', package: 'pkg', pkg: 'pkg', bunch: 'bunch', head: 'head', stick: 'stick', sticks: 'stick', jar: 'jar', bag: 'bag',
 };
+// ---------- US units: grams/kilos → oz/lb, ml/liters → tsp/tbsp/cups ----------
+const roundTo = (n, step) => Math.max(step, Math.round(n / step) * step);
+function usAmount(qty, unit) {
+  const u = String(unit || '').toLowerCase();
+  if (typeof qty !== 'number' || !isFinite(qty)) return null;
+  let g = null, ml = null;
+  if (u === 'g' || u === 'gram' || u === 'grams') g = qty;
+  else if (u === 'kg') g = qty * 1000;
+  else if (u === 'ml') ml = qty;
+  else if (u === 'l' || u === 'liter' || u === 'liters' || u === 'litre') ml = qty * 1000;
+  else return null;
+  if (g != null) {
+    if (g < 14) { const tsp = roundTo(g / 5, 0.25); return tsp >= 3 ? { qty: roundTo(tsp / 3, 0.5), unit: 'tbsp' } : { qty: tsp, unit: 'tsp' }; } // tiny amounts read better as spoons (≈5 g per tsp)
+    const oz = g / 28.35;
+    if (oz >= 15.5) return { qty: roundTo(oz / 16, 0.05), unit: 'lb' };
+    return { qty: roundTo(oz, oz < 4 ? 0.25 : 0.5), unit: 'oz' };
+  }
+  if (ml < 14) return { qty: roundTo(ml / 4.93, 0.25), unit: 'tsp' };
+  if (ml < 59) return { qty: roundTo(ml / 14.79, 0.5), unit: 'tbsp' };
+  return { qty: roundTo(ml / 236.6, 0.125), unit: 'cup' };
+}
+// Converts "150 g" / "750 ml" inside text, but leaves nutrition grams ("33g protein") alone.
+const METRIC_RX = /(\d+(?:\.\d+)?)\s?(kg|grams?|g|ml|mL|liters?|litres?|L)\b(?!\s*(?:of\s+)?(?:protein|carbs?|net|fat|fiber|fibre|sugars?|sodium))/g;
+const usText = (t) => typeof t !== 'string' ? t : t.replace(METRIC_RX, (m, n, u) => { const a = usAmount(+n, u); return a ? `${fmtQty(a.qty)} ${a.unit}` : m; });
+function usIng(i) {
+  if (!i) return i;
+  const a = usAmount(typeof i.qty === 'number' ? i.qty : parseFloat(i.qty), i.unit);
+  const out = { ...i, name: usText(i.name || '') };
+  if (a) { out.qty = a.qty; out.unit = a.unit; }
+  return out;
+}
+function usRecipe(r) {
+  if (!r) return r;
+  r.ingredients = (r.ingredients || []).map(usIng);
+  r.steps = (r.steps || []).map(usText);
+  if (r.notes) r.notes = usText(r.notes);
+  if (r.macroNote) r.macroNote = usText(r.macroNote);
+  return r;
+}
+if ((db.migr || 0) < 3) { // one-time: switch saved recipes and the grocery list to US units
+  db.recipes = (db.recipes || []).map(usRecipe);
+  db.list = (db.list || []).map(usIng);
+  db.migr = 3;
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {}
+}
+
 function parseIngLine(line) {
   line = line.replace(/^[-•*\s]+/, '').trim();
   if (!line) return null;
@@ -683,7 +729,7 @@ async function runImport(content, tools, label) {
   }
 }
 function normalizeRecipe(o) {
-  return {
+  return usRecipe({
     id: o.id || uid(), title: o.title || 'Untitled', servings: +o.servings || 1, time: o.time || '',
     ingredients: (o.ingredients || []).map((i) => typeof i === 'string' ? parseIngLine(i) : i).filter(Boolean).map((i) => ({
       qty: parseQty(i.qty), unit: UNITS[i.unit] || i.unit || '', name: i.name || '',
@@ -693,7 +739,7 @@ function normalizeRecipe(o) {
     steps: (o.steps || []).filter(Boolean),
     macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
     source: o.source || '', image: typeof o.image === 'string' ? o.image : (Array.isArray(o.image) ? (typeof o.image[0] === 'string' ? o.image[0] : o.image[0]?.url || '') : o.image?.url || ''), notes: o.notes || '', created: o.created || Date.now(), category: CATS.includes(o.category) ? o.category : '',
-  };
+  });
 }
 
 // ---------- FREE (no API key) importers ----------
@@ -1095,6 +1141,7 @@ const K = window.K = {
     };
     if (!hasM) r.macroNote = '';
     else if (prev.macros && ['cal', 'p', 'c', 'f'].some((k) => +prev.macros[k] !== +r.macros[k])) r.macroNote = 'Edited by you';
+    usRecipe(r);
     const i = db.recipes.findIndex((x) => x.id === r.id);
     if (i >= 0) db.recipes[i] = r; else db.recipes.push(r);
     pending = null; save(); toast('Saved'); if (tab !== 'recipes') go('recipes'); else render();
@@ -1333,6 +1380,7 @@ function vPlan() {
 const normName = (n) => String(n).toLowerCase().replace(/\(.*?\)/g, '').replace(/,.*$/, '').replace(/\b(fresh|large|small|medium|chopped|diced|minced|sliced|optional|boneless|skinless|organic)\b/g, '').replace(/\s+/g, ' ').trim().replace(/(es|s)$/, '');
 const WT = { g: 1, kg: 1000, oz: 28.35, lb: 453.6 };
 function mergeItem(it) {
+  it = usIng(it);
   const n = normName(it.name);
   const same = db.list.filter((x) => !x.done && normName(x.name) === n);
   const ex = same.find((x) => (x.unit || '') === (it.unit || ''))
@@ -1342,6 +1390,7 @@ function mergeItem(it) {
     if (it.qty != null && ex.qty != null) {
       ex.qty += (ex.unit || '') === (it.unit || '') ? it.qty : (it.qty * WT[it.unit]) / WT[ex.unit];
       if (ex.unit === 'g' && ex.qty >= 900) { ex.qty = ex.qty / 453.6; ex.unit = 'lb'; }
+      if (ex.unit === 'oz' && ex.qty >= 16) { ex.qty = ex.qty / 16; ex.unit = 'lb'; }
     } else if (it.qty != null && ex.qty == null) { ex.qty = it.qty; ex.unit = it.unit || ''; }
     if (ex.unit && WT[ex.unit] && ex.unit !== 'g') ex.qty = Math.round(ex.qty * 100) / 100;
     ex.from = [...new Set([...(ex.from || []), ...(it.from || [])])];
