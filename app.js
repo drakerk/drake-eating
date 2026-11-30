@@ -273,6 +273,12 @@ const loading = (msg) => `<div class="loading"><span class="spinner"></span>${es
 let tab = 'today';
 let state = { day: today(), recipeQ: '', gfOnly: false, weekOff: 0 };
 const TITLES = { today: 'Today', recipes: 'Recipes', plan: 'Plan', list: 'Groceries', settings: 'Settings' };
+$('#fab').addEventListener('click', () => {
+  if (tab === 'recipes') return addRecipeSheet();
+  if (tab === 'plan') return K.planAdd(today());
+  if (tab === 'list') { const i = $('#li-new'); if (i) { i.focus(); i.scrollIntoView({ block: 'center' }); } return; }
+  addFoodSheet();
+});
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]'); if (!b) return;
   go(b.dataset.tab);
@@ -282,11 +288,14 @@ function go(t) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
   render(); window.scrollTo(0, 0);
 }
+const GEAR = `<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>`;
 function render() {
   $('#title').textContent = TITLES[tab];
+  const kick = { today: fmtDay(today(), { weekday: 'long', month: 'short', day: 'numeric' }), recipes: `${db.recipes.length} saved`, plan: 'This week', list: `${db.list.filter((x) => !x.done).length} to buy`, settings: '' }[tab] || '';
+  $('#kicker').textContent = kick;
+  $('#top-left').innerHTML = tab === 'settings' ? `<button class="icon-btn" onclick="K.go('today')" aria-label="Back">‹</button>` : '';
   const act = $('#top-action'); act.innerHTML = '';
-  if (tab === 'recipes') act.innerHTML = `<button class="icon-btn" onclick="K.addRecipe()" aria-label="Add recipe">+</button>`;
-  if (tab === 'today') act.innerHTML = `<button class="icon-btn" onclick="K.addFood()" aria-label="Log food">+</button>`;
+  if (tab === 'today' || tab === 'plan' || tab === 'recipes') act.innerHTML = `<button class="icon-btn" onclick="K.go('settings')" aria-label="Settings">${GEAR}</button>`;
   if (tab === 'list') act.innerHTML = `<button class="icon-btn" onclick="K.listMenu()" aria-label="More">⋯</button>`;
   $('#view').innerHTML = ({ today: vToday, recipes: vRecipes, plan: vPlan, list: vList, settings: vSettings })[tab]();
   if (tab === 'today') tickFast();
@@ -305,8 +314,12 @@ function vToday() {
     <span class="d">${isToday ? 'Today · ' : ''}${fmtDay(k)}</span>
     <button onclick="K.day(1)" aria-label="Next day" ${isToday ? 'style="visibility:hidden"' : ''}>›</button>
   </div>
-  <div class="cal"><span class="big">${r0(t.cal)}</span><span class="of">/ ${r0(T.cal)} cal · ${left >= 0 ? r0(left) + ' left' : r0(-left) + ' over'}</span></div>
-  <div class="bar ${t.cal > T.cal ? 'over' : ''}" style="margin-top:12px"><i style="width:${pct(t.cal, T.cal)}%"></i></div>
+  <div class="hero-cal">
+    <div class="hc-top"><span>Calories</span><span>${r0(T.cal)} goal</span></div>
+    <div class="cal"><span class="big">${r0(Math.abs(left))}</span><span class="of">${left >= 0 ? 'left today' : 'over today'}</span></div>
+    <div class="bar ${t.cal > T.cal ? 'over' : ''}"><i style="width:${pct(t.cal, T.cal)}%"></i></div>
+    <div class="hc-bot"><span>${r0(t.cal)} eaten</span><span>${Math.round(pct(t.cal, T.cal))}%</span></div>
+  </div>
   <div class="macros">
     ${[['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fat']].map(([m, n]) => `
       <div class="macro ${m}"><div class="t">${n}</div><div class="n">${r0(t[m])}<small> / ${r0(T[m])}g</small></div><div class="bar"><i style="width:${pct(t[m], T[m])}%"></i></div></div>`).join('')}
@@ -470,8 +483,8 @@ function vRecipes() {
   const chips = `<div class="cats"><button class="lc ${state.lowCarb ? 'on' : ''}" onclick="K.lowCarb()">Low carb <span>${lcCount}</span></button><i class="sep"></i>${[['', 'All', Object.values(counts).reduce((a, b) => a + b, 0)], ...CATS.filter((c) => counts[c]).map((c) => [c, c, counts[c]])]
     .map(([v, n, k]) => `<button class="${state.cat === v ? 'on' : ''}" onclick="K.cat('${v}')">${esc(n)} <span>${k}</span></button>`).join('')}</div>`;
   const list = state.cat || q
-    ? rs.map(rCard).join('')
-    : CATS.filter((c) => counts[c]).map((c) => `<div class="label cat-h">${esc(c)} <span class="small">${counts[c]}</span></div>${rs.filter((r) => catOf(r) === c).map(rCard).join('')}`).join('');
+    ? `<div class="rgrid">${rs.map(rCard).join('')}</div>`
+    : CATS.filter((c) => counts[c]).map((c) => `<div class="sec-h"><h2>${esc(c)}</h2>${counts[c] > 4 ? `<button class="link" onclick="K.cat('${c.replace(/'/g, "\\'")}')">See all</button>` : ''}</div><div class="rgrid">${rs.filter((r) => catOf(r) === c).slice(0, 4).map(rCard).join('')}</div>`).join('');
   if (!db.recipes.length) return `
     <div class="empty"><h3>Your recipe box is empty</h3><p>Paste a link, snap a screenshot or cookbook page, or type one in.</p>
     <button class="btn accent" onclick="K.addRecipe()">Add a recipe</button></div>`;
@@ -486,13 +499,13 @@ function vRecipes() {
 }
 const rCard = (r) => `
   <div class="swipe" data-id="${r.id}"><button class="swipe-del" onclick="K.swipeDel('${r.id}')">Delete</button>
-  <button class="rcard swipe-row" onclick="K.openRecipe('${r.id}')">
+  <div class="rcard swipe-row" role="button" tabindex="0" onclick="K.openRecipe('${r.id}')">
     <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}${safeUrl(imgOf(r)) ? `<img src="${safeUrl(imgOf(r))}" alt="" loading="lazy" onerror="this.remove()">` : ''}</div>
-    <div class="grow"><h3>${esc(r.title)}</h3>
-      <div class="meta">${r.macros?.cal ? `<span>${r.macros.cal | 0} cal</span><span>${r0(r.macros.p)}g protein</span>` : '<span>No macros yet</span>'}${r.time ? `<span>${esc(r.time)}</span>` : ''}${isLowCarb(r) ? '<span class="chip lc">Low carb</span>' : ''}${gfChip(r)}</div>
-    </div>
-  </button></div>`;
-
+    <div class="rc-body"><div class="rc-cat">${esc(catOf(r))}${isLowCarb(r) ? ' · Low carb' : ''}${db.settings.gf && recipeGF(r) === 'gf' ? ' · GF' : ''}</div>
+      <h3>${esc(r.title)}</h3>
+      <div class="rc-meta">${r.macros?.cal ? `<b>${r.macros.cal | 0}</b> cal · ${r0(r.macros.p)}g protein` : 'No macros yet'}</div></div>
+    <button class="rc-add" onclick="event.stopPropagation();K.toList('${r.id}')" aria-label="Add to groceries">+</button>
+  </div></div>`;
 // swipe left on a recipe to reveal Delete
 let swOpen = null, swJust = 0;
 const OPEN_X = -92;

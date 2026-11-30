@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F7F5F0">
+<meta name="theme-color" content="#F4F6FB">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Kitchen">
@@ -11,37 +11,40 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="ptr" class="ptr"><span class="ptr-ic"></span></div>
 <header class="top">
-  <h1 id="title">Today</h1>
+  <div id="top-left"></div>
+  <div class="ttl"><div id="kicker"></div><h1 id="title">Today</h1></div>
   <div id="top-action"></div>
 </header>
 
 <main id="view"></main>
 
 <nav class="tabs" id="tabs">
-  <button data-tab="today" class="on">
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+  <button data-tab="today" class="on" aria-label="Today">
+    <svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></svg>
     <span>Today</span>
   </button>
-  <button data-tab="recipes">
+  <button data-tab="recipes" aria-label="Recipes">
     <svg viewBox="0 0 24 24"><path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z"/><path d="M5 16.5a3 3 0 0 1 3-3h11"/></svg>
     <span>Recipes</span>
   </button>
-  <button data-tab="plan">
-    <svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 10h16M9 3.5v4M15 3.5v4"/></svg>
+  <button class="fab" id="fab" aria-label="Add">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <button data-tab="plan" aria-label="Plan">
+    <svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="3"/><path d="M4 10h16M9 3.5v4M15 3.5v4"/></svg>
     <span>Plan</span>
   </button>
-  <button data-tab="list">
-    <svg viewBox="0 0 24 24"><path d="M9 7h11M9 12h11M9 17h11"/><circle cx="4.75" cy="7" r=".9"/><circle cx="4.75" cy="12" r=".9"/><circle cx="4.75" cy="17" r=".9"/></svg>
+  <button data-tab="list" aria-label="Groceries">
+    <svg viewBox="0 0 24 24"><path d="M6 7h13l-1.5 8.5a2 2 0 0 1-2 1.5H9.3a2 2 0 0 1-2-1.6L5.5 4.5H3.5"/><circle cx="10" cy="20" r="1"/><circle cx="16" cy="20" r="1"/></svg>
     <span>List</span>
-  </button>
-  <button data-tab="settings">
-    <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
-    <span>Settings</span>
   </button>
 </nav>
 
