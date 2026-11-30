@@ -34,6 +34,28 @@ if ((db.migr || 0) < 2) { // one-time: swap the original placeholder targets for
   db.migr = 2;
   try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {}
 }
+// Your own recipe photos live under a separate key so the main save stays small.
+const PKEY = 'kitchen.photos.v1';
+let photos = {};
+try { photos = JSON.parse(localStorage.getItem(PKEY) || '{}'); } catch { photos = {}; }
+const savePhotos = () => { try { localStorage.setItem(PKEY, JSON.stringify(photos)); return true; } catch { toast('Phone storage is full — remove a photo or two'); return false; } };
+// Preview photos for recipes that came from websites (the site's own image, shown by link)
+const SOURCE_IMAGES = {
+  'graziamagazine.com/articles/gigi-hadid-spicy-vodka-pasta-recipe': 'https://graziamagazine.com/wp-content/uploads/2020/04/Bella-Gigi-Hadid-pasta-z-Cropped.jpg',
+  'gimmesomeoven.com/fried-rice-recipe': 'https://www.gimmesomeoven.com/wp-content/uploads/2017/07/How-To-Make-Fried-Rice-Recipe-2-1.jpg',
+  'thecookingguy.com/recipes/butter-chicken-baked-potatoes': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6b01efa40a261db014e7c662_butter-chicken-potato-landscape.jpg',
+  'thecookingguy.com/recipes/san-diego-beer-battered-fish-tacos': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6ac515c161737ae9e25eac84_Four%20fish%20tacos%20on%20warm%20wood.png',
+  'thecookingguy.com/recipes/slow-cooker-braised-beef-over-creamy-polenta': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6ac01ac446cbecfc06f064ef_beefandpolenta_youtube_recipe_4.jpg',
+  'thecookingguy.com/recipes/drunken-spaghetti-with-sausage-meatballs': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6acc4d0dd5d0de779703d8fb_winepasta_youtube_recipe_2.jpeg',
+  'thecookingguy.com/recipes/smoked-pork-belly-tacos': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6a91af4be732601f0fa3feeb_Screenshot%202026-08-28%20at%208.52.53%E2%80%AFAM.jpeg',
+  'thecookingguy.com/recipes/the-wings-of-summer': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6a6cbffc40c5b457125c2902_thewingsofthesummer_youtube_recipe_1%20(1).jpg',
+  'thecookingguy.com/recipes/creamy-kewpie-nori-pasta': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6a568b964568d33088ab3b21_ChatGPT%20Image%20Jul%2014%2C%202026%2C%2012_18_10%20PM.jpg',
+  'thecookingguy.com/recipes/fire-chicken-burrito': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6a1f7b488b3d8badf59b574f_firechickenburrito_youtube_1.jpg',
+  'thecookingguy.com/recipes/honey-garlic-bacon-wrapped-chicken': 'https://cdn.prod.website-files.com/657a7aac36df076237527e36/6a1199a60eca617cac07b557_Screenshot%202026-05-23%20at%209.10.16%E2%80%AFPM.jpg',
+};
+const srcKey = (u) => String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/$/, '');
+const imgOf = (r) => photos[r.id] || r.image || SOURCE_IMAGES[srcKey(r.source)] || '';
+const safeUrl = (u) => (/^(https:\/\/|data:image\/)/.test(u) ? u.replace(/"/g, '%22') : '');
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('Storage is full — export a backup'); } };
 
 // ---------- utils ----------
@@ -463,7 +485,7 @@ function vRecipes() {
 const rCard = (r) => `
   <div class="swipe" data-id="${r.id}"><button class="swipe-del" onclick="K.swipeDel('${r.id}')">Delete</button>
   <button class="rcard swipe-row" onclick="K.openRecipe('${r.id}')">
-    <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}</div>
+    <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}${safeUrl(imgOf(r)) ? `<img src="${safeUrl(imgOf(r))}" alt="" loading="lazy" onerror="this.remove()">` : ''}</div>
     <div class="grow"><h3>${esc(r.title)}</h3>
       <div class="meta">${r.macros?.cal ? `<span>${r.macros.cal | 0} cal</span><span>${r0(r.macros.p)}g protein</span>` : '<span>No macros yet</span>'}${r.time ? `<span>${esc(r.time)}</span>` : ''}${isLowCarb(r) ? '<span class="chip lc">Low carb</span>' : ''}${gfChip(r)}</div>
     </div>
@@ -550,7 +572,7 @@ function normalizeRecipe(o) {
     })),
     steps: (o.steps || []).filter(Boolean),
     macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
-    source: o.source || '', notes: o.notes || '', created: o.created || Date.now(), category: CATS.includes(o.category) ? o.category : '',
+    source: o.source || '', image: typeof o.image === 'string' ? o.image : (Array.isArray(o.image) ? (typeof o.image[0] === 'string' ? o.image[0] : o.image[0]?.url || '') : o.image?.url || ''), notes: o.notes || '', created: o.created || Date.now(), category: CATS.includes(o.category) ? o.category : '',
   };
 }
 
@@ -635,6 +657,7 @@ function recipeFromHtml(html, url) {
     title: decode(j.name), servings: numOf(y) || 2, time: isoDur(j.totalTime || j.cookTime),
     ingredients: [].concat(j.recipeIngredient || j.ingredients || []).map((s) => parseIngLine(decode(s))).filter(Boolean),
     steps, macros, source: url, notes: macros ? "Macros are the site's own numbers." : '',
+    image: j.image || doc.querySelector('meta[property="og:image"]')?.content || '',
   });
 }
 const PROXIES = [
@@ -905,6 +928,16 @@ const K = window.K = {
     recipeSheet(id, mult);
   },
   swipeDel(id) { deleteRecipe(id); },
+  async pickPhoto(id, files) {
+    const f = files && files[0]; if (!f) return;
+    try {
+      const { url } = await shrinkImage(f, 900);
+      const prev = photos[id]; photos[id] = url;
+      if (!savePhotos()) { if (prev) photos[id] = prev; else delete photos[id]; return; }
+      render(); recipeSheet(id, undefined, true); toast('Photo added');
+    } catch { toast("Couldn't read that photo"); }
+  },
+  removePhoto(id) { delete photos[id]; savePhotos(); render(); recipeSheet(id, undefined, true); },
   toastAct() { const a = toastAct; $('#toast').hidden = true; toastAct = null; a?.fn(); },
   scale(id, d) { const r = db.recipes.find((x) => x.id === id); curServ = Math.max(1, curServ + d); recipeSheet(id, curServ / r.servings, true); },
   editRecipe(id) { editRecipeSheet(id ? db.recipes.find((r) => r.id === id) : null); },
@@ -1025,7 +1058,7 @@ const K = window.K = {
     b.disabled = false; b.textContent = 'Test';
   },
   async exportData() {
-    const blob = new Blob([JSON.stringify({ ...db, settings: { ...db.settings, apiKey: '' } }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ ...db, settings: { ...db.settings, apiKey: '' }, photos }, null, 1)], { type: 'application/json' });
     const name = `kitchen-backup-${today()}.json`;
     const file = new File([blob], name, { type: 'application/json' });
     try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Kitchen backup' }); return; } } catch { return; }
@@ -1036,7 +1069,9 @@ const K = window.K = {
     f.text().then((t) => {
       const d = JSON.parse(t); if (!d.recipes) throw 0;
       if (!confirm(`Restore ${d.recipes.length} recipes and your logs? This replaces what's on this device.`)) return;
-      const key = db.settings.apiKey; db = Object.assign(defaults(), d); db.settings = Object.assign(defaults().settings, d.settings, { apiKey: key });
+      const key = db.settings.apiKey; const ph = d.photos; delete d.photos;
+      db = Object.assign(defaults(), d); db.settings = Object.assign(defaults().settings, d.settings, { apiKey: key });
+      if (ph && typeof ph === 'object') { photos = ph; savePhotos(); }
       save(); render(); toast('Restored');
     }).catch(() => toast("That file isn't a Kitchen backup"));
   },
@@ -1066,6 +1101,11 @@ function recipeSheet(id, mult = 1, keep) {
   const m = r.macros, gfs = recipeGF(r);
   const flagged = r.ingredients.filter((i) => (i.gluten || glutenCheck(i.name)) !== 'no');
   openSheet('', `
+    ${safeUrl(imgOf(r)) ? `<div class="hero"><img src="${safeUrl(imgOf(r))}" alt="" onerror="this.parentNode.remove()"></div>` : ''}
+    <div class="photo-row">
+      <label class="link small">${imgOf(r) ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" hidden onchange="K.pickPhoto('${r.id}', this.files)"></label>
+      ${photos[r.id] ? `<button class="link small" style="color:var(--ink-3)" onclick="K.removePhoto('${r.id}')">Remove my photo</button>` : ''}
+    </div>
     <div class="rhead"><div class="chips"><span class="chip">${esc(catOf(r))}</span>${isLowCarb(r) ? `<span class="chip lc">Low carb · ${r0(netCarbs(r))}g net</span>` : ''}${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
       <h2>${esc(r.title)}</h2>
       ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
@@ -1300,6 +1340,7 @@ function recipeFromCode(raw) {
 }
 
 // ---------- boot ----------
+(() => { const ids = new Set(db.recipes.map((r) => r.id)); let ch = false; for (const k in photos) if (!ids.has(k)) { delete photos[k]; ch = true; } if (ch) savePhotos(); })();
 render();
 (() => { // #log=<code> link: preview first, never auto-log (avoids double logs on reload)
   const m = location.hash.match(/^#log=(.+)$/); if (!m) return;
