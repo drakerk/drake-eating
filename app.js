@@ -270,8 +270,29 @@ document.addEventListener('click', (e) => { if (e.target.closest('[data-close]')
 const loading = (msg) => `<div class="loading"><span class="spinner"></span>${esc(msg)}</div>`;
 
 // ---------- navigation ----------
+// Remember where you were, so a refresh (or iOS reopening the app) lands on the same screen.
+const UKEY = 'kitchen.ui';
 let tab = 'today';
 let state = { day: today(), recipeQ: '', gfOnly: false, weekOff: 0 };
+try {
+  const u = JSON.parse(localStorage.getItem(UKEY) || '{}');
+  const fresh = Date.now() - (u.at || 0) < 6 * 3600e3;
+  if (['today', 'recipes', 'plan', 'list', 'settings'].includes(u.tab)) tab = u.tab;
+  if (typeof u.cat === 'string') state.cat = u.cat;
+  state.lowCarb = !!u.lowCarb; state.gfOnly = !!u.gfOnly;
+  if (typeof u.recipeQ === 'string') state.recipeQ = u.recipeQ;
+  if (fresh && Number.isInteger(u.weekOff) && Math.abs(u.weekOff) < 60) state.weekOff = u.weekOff;
+  if (fresh && u.day && u.day <= today()) state.day = u.day;
+  state._scroll = fresh ? +u.scroll || 0 : 0;
+} catch {}
+let uiReady = false;
+function saveUI() {
+  if (!uiReady) return;
+  try { localStorage.setItem(UKEY, JSON.stringify({ tab, cat: state.cat || '', lowCarb: !!state.lowCarb, gfOnly: !!state.gfOnly, recipeQ: state.recipeQ || '', weekOff: state.weekOff || 0, day: state.day, scroll: Math.round(window.scrollY), at: Date.now() })); } catch {}
+}
+window.addEventListener('pagehide', saveUI);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveUI(); });
+let scrollT; window.addEventListener('scroll', () => { clearTimeout(scrollT); scrollT = setTimeout(saveUI, 250); }, { passive: true });
 const TITLES = { today: 'Today', recipes: 'Recipes', plan: 'Plan', list: 'Groceries', settings: 'Settings' };
 $('#fab').addEventListener('click', () => {
   if (tab === 'recipes') return addRecipeSheet();
@@ -286,7 +307,7 @@ $('#tabs').addEventListener('click', (e) => {
 function go(t) {
   tab = t;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  render(); window.scrollTo(0, 0);
+  render(); window.scrollTo(0, 0); saveUI();
 }
 const GEAR = `<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>`;
 function render() {
@@ -299,6 +320,7 @@ function render() {
   if (tab === 'list') act.innerHTML = `<button class="icon-btn" onclick="K.listMenu()" aria-label="More">⋯</button>`;
   $('#view').innerHTML = ({ today: vToday, recipes: vRecipes, plan: vPlan, list: vList, settings: vSettings })[tab]();
   if (tab === 'today') tickFast();
+  saveUI();
 }
 
 // ---------- TODAY ----------
@@ -858,7 +880,7 @@ const K = window.K = {
   },
 
   // recipes
-  rq(v) { state.recipeQ = v; const el = $('#rlist'); const html = vRecipes(); const tmp = document.createElement('div'); tmp.innerHTML = html; const nl = tmp.querySelector('#rlist'); if (el && nl) el.innerHTML = nl.innerHTML; },
+  rq(v) { state.recipeQ = v; saveUI(); const el = $('#rlist'); const html = vRecipes(); const tmp = document.createElement('div'); tmp.innerHTML = html; const nl = tmp.querySelector('#rlist'); if (el && nl) el.innerHTML = nl.innerHTML; },
   gfOnly() { state.gfOnly = !state.gfOnly; render(); },
   cat(c) { state.cat = c; render(); window.scrollTo(0, 0); },
   lowCarb() { state.lowCarb = !state.lowCarb; render(); window.scrollTo(0, 0); },
@@ -1351,7 +1373,7 @@ function vSettings() {
     if (Math.min(MAX, d * 0.5) < TRIG) { set(-70, 0); return; }
     busy = true; el.classList.add('spin'); set(10, 1);
     try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
-    setTimeout(() => location.reload(), 350);
+    saveUI(); setTimeout(() => location.reload(), 350);
   });
 })();
 
@@ -1373,7 +1395,9 @@ function recipeFromCode(raw) {
 
 // ---------- boot ----------
 (() => { const ids = new Set(db.recipes.map((r) => r.id)); let ch = false; for (const k in photos) if (!ids.has(k)) { delete photos[k]; ch = true; } if (ch) savePhotos(); })();
+document.querySelectorAll('#tabs button[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
 render();
+requestAnimationFrame(() => { if (state._scroll) window.scrollTo(0, state._scroll); uiReady = true; saveUI(); });
 (() => { // #log=<code> link: preview first, never auto-log (avoids double logs on reload)
   const m = location.hash.match(/^#log=(.+)$/); if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
