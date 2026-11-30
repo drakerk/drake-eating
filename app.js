@@ -548,6 +548,7 @@ function addRecipeSheet() {
       <button class="add-tile ${lockCls}" onclick="K.importShots()"><b>From screenshots</b><span>Photos, cookbook pages, social posts</span></button>
       <button class="add-tile ${lockCls}" onclick="K.importText()"><b>Paste text</b><span>Copied from anywhere</span></button>
       <button class="add-tile" onclick="K.editRecipe()"><b>Type it in</b><span>Write your own</span></button>
+      <label class="add-tile" style="grid-column: 1 / -1"><b>Photo pack</b><span>A photos file from Claude — adds pictures to recipes you already have</span><input type="file" accept=".json,application/json" hidden onchange="K.photoPack(this.files)"></label>
     </div>
     <p class="small muted" style="margin-top:14px">${hasKey() ? 'Imports use Claude for the best results.' : 'Free mode: you get a draft to check over before saving.'}</p>`);
 }
@@ -938,6 +939,22 @@ const K = window.K = {
       if (!savePhotos()) { if (prev) photos[id] = prev; else delete photos[id]; return; }
       render(); recipeSheet(id, undefined, true); toast('Photo added');
     } catch { toast("Couldn't read that photo"); }
+  },
+  async photoPack(files) {
+    const f = files && files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text()); const pk = d.photos || d;
+      const byTitle = {}; db.recipes.forEach((r) => (byTitle[r.title.trim().toLowerCase()] = r));
+      let n = 0, miss = [];
+      for (const [t, url] of Object.entries(pk)) {
+        if (typeof url !== 'string' || !/^data:image\//.test(url)) continue;
+        const r = byTitle[t.trim().toLowerCase()];
+        if (r) { photos[r.id] = url; n++; } else miss.push(t);
+      }
+      if (!savePhotos()) return;
+      closeSheet(); render();
+      toast(n ? `Added ${n} photo${n === 1 ? '' : 's'}${miss.length ? ` · ${miss.length} recipe${miss.length === 1 ? '' : 's'} not found` : ''}` : 'No matching recipes — import the recipes first');
+    } catch { toast("That isn't a photo pack file"); }
   },
   removePhoto(id) { delete photos[id]; savePhotos(); render(); recipeSheet(id, undefined, true); },
   toastAct() { const a = toastAct; $('#toast').hidden = true; toastAct = null; a?.fn(); },
