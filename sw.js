@@ -1,4 +1,4 @@
-const V = 'kitchen-v20';
+const V = 'kitchen-v21';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 // cache: 'no-cache' makes every request check GitHub for a newer copy (GitHub Pages
 // otherwise lets the phone reuse an old file for up to 10 minutes).
