@@ -541,6 +541,16 @@ function addFoodSheet(mode = 'search') {
     <div id="af">${afBody(mode)}</div>`);
   const inp = $('#af-q'); if (inp) setTimeout(() => inp.focus(), 250);
 }
+function logRecipeRows(q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const list = db.recipes.slice().sort((a, b) => a.title.localeCompare(b.title)).filter((r) => {
+    const hay = [r.title, r.category, r.source, ...(r.ingredients || []).map((i) => i && i.name)].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  if (!list.length) return `<li><div class="grow muted">No recipes match “${esc(q)}”</div></li>`;
+  return list.map((r) => `
+      <li><div class="grow"><b>${esc(r.title)}</b><span>${macroLine(r.macros)} per serving</span></div><button class="btn sm ghost" onclick="K.logRecipe('${r.id}')">Log</button></li>`).join('');
+}
 function afBody(mode) {
   const lock = `<div class="note">This one needs the optional Claude key in <b>Settings</b>. For now, the <b>Foods</b> tab covers packaged items and some chain restaurants.</div>`;
   if (mode === 'search') return `
@@ -562,8 +572,9 @@ function afBody(mode) {
     <div id="af-res"></div>`;
   if (mode === 'recipe') {
     if (!db.recipes.length) return `<p class="muted">No recipes saved yet.</p>`;
-    return `<ul class="results">${db.recipes.map((r) => `
-      <li><div class="grow"><b>${esc(r.title)}</b><span>${macroLine(r.macros)} per serving</span></div><button class="btn sm ghost" onclick="K.logRecipe('${r.id}')">Log</button></li>`).join('')}</ul>`;
+    return `<form class="search" onsubmit="event.preventDefault();this.querySelector('input').blur()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+    <input id="af-rq" class="input" type="search" placeholder="Search your recipes" enterkeyhint="search" autocomplete="off" oninput="K.logRecipeFilter(this.value)"></form>
+    <ul class="results" id="af-rlist" style="margin-top:10px">${logRecipeRows('')}</ul>`;
   }
   return `
     <form onsubmit="K.quickAdd(event)">
@@ -936,6 +947,7 @@ const K = window.K = {
   day(n) { const k = addDays(state.day, n); if (k > today()) return; state.day = k; render(); },
   // food log
   addFood(mode) { addFoodSheet(mode); },
+  logRecipeFilter(q) { const ul = $('#af-rlist'); if (ul) ul.innerHTML = logRecipeRows(q); },
   unlog(id) { const k = state.day; db.log[k] = (db.log[k] || []).filter((e) => e.id !== id); save(); render(); },
   async offSearch(ev) {
     ev.preventDefault(); const q = $('#af-q').value.trim(); if (!q) return;
