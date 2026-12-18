@@ -1306,6 +1306,7 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'pico de gallo': 'https://www.tiktok.com/@jose.elcook/video/7489187738613255455',
   'salsa taquera': 'https://www.tiktok.com/@jose.elcook/video/7386591451062390059',
   'chicken & andouille gumbo': 'https://www.tiktok.com/@onestopchop/video/7686985921509526815',
   'crispy spicy beef': 'https://www.tiktok.com/@fbfoods1/video/7690900165670079777',
