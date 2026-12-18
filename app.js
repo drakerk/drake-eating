@@ -1097,18 +1097,11 @@ const K = window.K = {
     let raw = $('#imp-txt').value.trim();
     const short = raw.match(/^import:\s*([\w-]+)$/i);
     if (short) {
-      try { const r = await fetch(`imports/${short[1]}.json`, { cache: 'no-store' }); if (!r.ok) throw 0; raw = await r.text(); }
+      try { raw = await fetchImport(short[1]); }
       catch { return toast("Couldn't find that import code"); }
     }
     const code = recipeFromCode(raw);
-    if (Array.isArray(code)) {
-      const have = new Set(db.recipes.map((r) => r.title.trim().toLowerCase()));
-      const add = code.filter((r) => !have.has(r.title.trim().toLowerCase()));
-      add.forEach((r, i) => { r.created = Date.now() + i; db.recipes.push(r); });
-      save(); closeSheet(); state.recipeQ = ''; go('recipes');
-      const skipped = code.length - add.length;
-      return toast(`Added ${add.length} recipe${add.length === 1 ? '' : 's'}${skipped ? ` · ${skipped} already saved` : ''}`);
-    }
+    if (Array.isArray(code)) { closeSheet(); return addRecipesBulk(code); }
     if (code) return editRecipeSheet(code, true);
     if (!hasKey()) { const r = parseRecipeText($('#imp-txt').value); if (!r.ingredients.length && !r.steps.length) return toast("Couldn't find a recipe in that text"); return editRecipeSheet(r, true); }
     runImport(`Extract the recipe from this text:\n\n${$('#imp-txt').value}`, null, 'Reading…'); },
@@ -1605,6 +1598,26 @@ function vSettings() {
 })();
 
 // recipe codes from Claude chats: plain JSON (or base64url JSON) with title + ingredients
+// ---------- shared imports (imports/*.json in the repo) ----------
+async function fetchImport(name) {
+  if (name.toLowerCase() !== 'all') {
+    const r = await fetch(`imports/${name}.json`, { cache: 'no-store' }); if (!r.ok) throw new Error('missing'); return r.text();
+  }
+  const ix = await fetch('imports/index.json', { cache: 'no-store' }); if (!ix.ok) throw new Error('missing');
+  const files = await ix.json();
+  const parts = await Promise.all(files.map((f) => fetch(`imports/${f}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => [])));
+  return JSON.stringify(parts.flatMap((x) => (Array.isArray(x) ? x : [x])));
+}
+function addRecipesBulk(code) {
+  const have = new Set(db.recipes.map((r) => r.title.trim().toLowerCase()));
+  const seen = new Set();
+  const add = code.filter((r) => { const t = r.title.trim().toLowerCase(); if (have.has(t) || seen.has(t)) return false; seen.add(t); return true; });
+  add.forEach((r, i) => { r.created = Date.now() + i; db.recipes.push(r); });
+  save(); state.recipeQ = ''; state.cat = ''; go('recipes');
+  const skipped = code.length - add.length;
+  toast(add.length ? `Added ${add.length} recipe${add.length === 1 ? '' : 's'}${skipped ? ` · ${skipped} already saved` : ''}` : `You already have all ${code.length}`);
+}
+
 function recipeFromCode(raw) {
   raw = String(raw || '').trim();
   if (!raw) return null;
@@ -1631,6 +1644,14 @@ requestAnimationFrame(() => { if (state._scroll) window.scrollTo(0, state._scrol
   try { openSheet('Log food', mealPreview(decodeMeal(decodeURIComponent(m[1])))); }
   catch { toast("That meal link didn't work"); }
 })();
+function hashImport() { // #import=<name> link (e.g. #import=all): adds any shared recipes you don't have yet; titles you already have are skipped
+  const m = location.hash.match(/^#import=([\w-]+)$/); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  toast('Adding recipes…');
+  fetchImport(m[1]).then((raw) => { const code = recipeFromCode(raw); if (Array.isArray(code)) addRecipesBulk(code); else if (code) addRecipesBulk([code]); else toast("That import link didn't work"); })
+    .catch(() => toast("That import link didn't work"));
+}
+hashImport(); window.addEventListener('hashchange', hashImport);
 (() => { // #recipe=<code> link: opens the review screen, nothing saved until you tap Save
   const m = location.hash.match(/^#recipe=(.+)$/); if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
