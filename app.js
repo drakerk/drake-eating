@@ -1306,6 +1306,7 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'pot roast with parmesan mashed potatoes': 'https://www.tiktok.com/@reviskitchenn/video/7684005349203922189',
   'pelato-style radiatori vodka pasta': 'https://www.tiktok.com/@harlzcookz/video/7682969753169693966',
   'dak bulgogi (korean chicken, freezer prep)': 'https://www.tiktok.com/@shreddedandfed/video/7701365943838002452',
   'slow cooker japanese chicken curry': 'https://www.tiktok.com/@kennedychugg/video/7688416120906222878',
