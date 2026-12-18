@@ -1306,6 +1306,18 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'high-protein air fryer chicken fried rice': 'https://www.tiktok.com/@slowcooking4strength/video/7673664904020102431',
+  'air fryer chicken fajita bowls': 'https://www.tiktok.com/@slowcooking4strength/video/7672922440124747039',
+  'hot honey garlic chicken & broccoli': 'https://www.tiktok.com/@iricksnacks/video/7686529804455169293',
+  'crockpot chicken tikka masala': 'https://www.tiktok.com/@406bbq/video/7696661122325220639',
+  'dirty cabbage': 'https://www.tiktok.com/@lowcarblove/video/7680341335475326221',
+  'braised chuck roast with leeks': 'https://www.tiktok.com/@yarindanieli/video/7683632920493411615',
+  'roasted garlic parmesan chicken & rice bake': 'https://www.tiktok.com/@adamwolfefitness/video/7699872910168624397',
+  'creamy chipotle steak & potatoes': 'https://www.tiktok.com/@jalalsamfit/video/7703648211633851670',
+  'brothy beef bowls': 'https://www.tiktok.com/@ketorecipes/video/7695580265686600974',
+  'garlic mashed potatoes': 'https://www.tiktok.com/@harlzcookz/video/7711547833991580941',
+  'high-protein chicken fried rice bowl': 'https://www.tiktok.com/@makayla_thomas_fit/video/7652890711930506526',
+  'sheet pan beef tacos with avocado lime crema': 'https://www.tiktok.com/@britacooks/video/7492924442243370270',
   'tajín steak & chicken freezer burritos': 'https://www.tiktok.com/t/ZPNH9MCSv/',
   'buffalo chicken mac & cheese': 'https://www.tiktok.com/t/ZPN9DFXbW/',
   'big batch buffalo chicken mac & cheese': 'https://www.tiktok.com/t/ZPNKVG5dc/',
