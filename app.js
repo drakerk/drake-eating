@@ -1306,6 +1306,7 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'mongolian style beef udon (dutch oven)': 'https://www.tiktok.com/@superfoodsguy/video/7706660690597088526',
   'cheesy buffalo chicken ranch taquitos': 'https://www.tiktok.com/@aussiefitness/video/7669896447185210632',
   'high-protein air fryer chicken fried rice': 'https://www.tiktok.com/@slowcooking4strength/video/7673664904020102431',
   'air fryer chicken fajita bowls': 'https://www.tiktok.com/@slowcooking4strength/video/7672922440124747039',
