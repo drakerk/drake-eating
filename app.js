@@ -750,6 +750,7 @@ function normalizeRecipe(o) {
     steps: (o.steps || []).filter(Boolean),
     macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
     source: o.source || '', image: typeof o.image === 'string' ? o.image : (Array.isArray(o.image) ? (typeof o.image[0] === 'string' ? o.image[0] : o.image[0]?.url || '') : o.image?.url || ''), notes: o.notes || '', created: o.created || Date.now(), category: CATS.includes(o.category) ? o.category : '',
+    video: typeof o.video === 'string' ? o.video : '',
   });
 }
 
@@ -946,6 +947,18 @@ const K = window.K = {
   go,
   day(n) { const k = addDays(state.day, n); if (k > today()) return; state.day = k; render(); },
   // food log
+  async playVideo(id) {
+    const r = db.recipes.find((x) => x.id === id); const box = $('#vid-box'); if (!r || !box) return;
+    const u = vidOf(r), app = /tiktok/i.test(u) ? 'TikTok' : /instagram/i.test(u) ? 'Instagram' : /facebook|fb\.watch/i.test(u) ? 'Facebook' : 'YouTube';
+    const open = `<a class="link small" href="${esc(u)}" target="_blank" rel="noopener">Open in ${app}</a>`;
+    box.innerHTML = `<div class="vid-load small muted">Loading video…</div>`;
+    try {
+      const src = await embedSrc(r);
+      box.innerHTML = `<div class="vid-frame"><iframe src="${esc(src)}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div><div class="vid-foot">${open}</div>`;
+    } catch {
+      box.innerHTML = `<div class="note">Couldn't load the player here. ${open}</div>`;
+    }
+  },
   addFood(mode) { addFoodSheet(mode); },
   logRecipeFilter(q) { const ul = $('#af-rlist'); if (ul) ul.innerHTML = logRecipeRows(q); },
   unlog(id) { const k = state.day; db.log[k] = (db.log[k] || []).filter((e) => e.id !== id); save(); render(); },
@@ -1150,7 +1163,9 @@ const K = window.K = {
       time: f.get('time'), category: CATS.includes(f.get('category')) ? f.get('category') : '', ingredients, steps: String(f.get('steps')).split('\n').map((s) => s.replace(/^\d+[.)]\s*/, '').trim()).filter(Boolean),
       macros: hasM ? { cal: num('cal') || 0, p: num('p') || 0, c: num('c') || 0, f: num('f') || 0, fiber: num('fiber') || 0 } : null,
       source: f.get('source'), created: prev.created || Date.now(),
+      video: String(f.get('video') || '').trim(),
     };
+    if (r.video !== (prev.video || '')) delete r.videoId;
     if (!hasM) r.macroNote = '';
     else if (prev.macros && ['cal', 'p', 'c', 'f'].some((k) => +prev.macros[k] !== +r.macros[k])) r.macroNote = 'Edited by you';
     usRecipe(r);
@@ -1289,6 +1304,38 @@ const K = window.K = {
 };
 
 let pending = null, curServ = 1;
+// ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
+const TITLE_VIDEOS = {
+  'tajín steak & chicken freezer burritos': 'https://www.tiktok.com/t/ZPNH9MCSv/',
+  'buffalo chicken mac & cheese': 'https://www.tiktok.com/t/ZPN9DFXbW/',
+  'big batch buffalo chicken mac & cheese': 'https://www.tiktok.com/t/ZPNKVG5dc/',
+  'carne asada tacos': 'https://www.tiktok.com/t/ZPFDgexWN/',
+  'crockpot mongolian beef & noodles': 'https://www.facebook.com/reel/1833924062076794/',
+};
+const isVideoUrl = (u) => /^https:\/\/([\w-]+\.)?(tiktok\.com|instagram\.com|facebook\.com|fb\.watch|youtube\.com|youtu\.be)\//i.test(String(u || ''));
+const vidOf = (r) => (isVideoUrl(r.video) && r.video) || TITLE_VIDEOS[String(r.title || '').toLowerCase().trim()] || (isVideoUrl(r.source) ? r.source : '');
+async function tiktokId(url) {
+  const m = url.match(/\/(?:video|photo|v)\/(\d{8,})/); if (m) return m[1];
+  const o = 'https://www.tiktok.com/oembed?url=' + encodeURIComponent(url);
+  let j = null;
+  try { const res = await fetch(o); if (res.ok) j = await res.json(); } catch {}
+  if (!j) { try { j = JSON.parse(await fetchPage(o)); } catch {} }
+  const id = j && (j.embed_product_id || (String(j.html || '').match(/data-video-id="(\d+)"/) || [])[1]);
+  if (!id) throw new Error('no id');
+  return String(id);
+}
+async function embedSrc(r) {
+  const u = vidOf(r);
+  if (/tiktok\.com/i.test(u)) {
+    if (!r.videoId || r.videoFor !== u) { r.videoId = await tiktokId(u); r.videoFor = u; save(); }
+    return `https://www.tiktok.com/player/v1/${r.videoId}?autoplay=1&description=1&music_info=0&rel=0&closed_caption=1`;
+  }
+  if (/instagram\.com/i.test(u)) { const m = u.match(/\/(reel|p|tv)\/([\w-]+)/); if (m) return `https://www.instagram.com/${m[1]}/${m[2]}/embed/`; }
+  if (/facebook\.com|fb\.watch/i.test(u)) return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(u)}&show_text=false&autoplay=true`;
+  const y = u.match(/(?:youtu\.be\/|v=|shorts\/|embed\/)([\w-]{11})/); if (y) return `https://www.youtube-nocookie.com/embed/${y[1]}?autoplay=1&playsinline=1`;
+  throw new Error('unsupported');
+}
+
 function recipeSheet(id, mult = 1, keep) {
   const r = db.recipes.find((x) => x.id === id); if (!r) return;
   if (!keep) curServ = r.servings;
@@ -1305,6 +1352,7 @@ function recipeSheet(id, mult = 1, keep) {
       <h2>${esc(r.title)}</h2>
       ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
     </div>
+    ${vidOf(r) ? `<div class="vid" id="vid-box"><button class="vid-btn" onclick="K.playVideo('${r.id}')"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Watch the video</button></div>` : ''}
     ${m ? `<div class="mstrip"><div><b>${r0(m.cal)}</b><span>cal</span></div><div><b>${r0(m.p)}g</b><span>protein</span></div><div><b>${r0(m.c)}g</b><span>carbs${m.fiber ? ` · ${r0(Math.max(0, m.c - m.fiber))} net` : ''}</span></div><div><b>${r0(m.f)}g</b><span>fat</span></div></div>
       <p class="small muted" style="margin:-8px 0 0">Per serving${r.servings > 1 ? ` · makes ${r.servings}` : ''}${r.macroNote ? ' · ' + esc(r.macroNote) : ''} <button class="link small" id="est-btn" onclick="K.estimate('${r.id}')">Re-estimate</button></p>`
       : `<div class="note" style="margin:16px 0 10px">No macros yet. Estimate them from the ingredients, or type them in with Edit.</div>
@@ -1361,6 +1409,7 @@ function editRecipeSheet(r, fromImport) {
         <label class="field"><span>Fiber</span><input name="fiber" class="input" inputmode="decimal" value="${m.fiber ?? ''}"></label>
         <label class="field"><span>Source</span><input name="source" class="input" value="${esc(r.source)}" placeholder="Link or cookbook"></label>
       </div>
+      <label class="field"><span>Video link (TikTok, Instagram, Facebook, YouTube)</span><input name="video" class="input" type="url" inputmode="url" value="${esc(vidOf(r))}" placeholder="https://www.tiktok.com/t/…"></label>
       <button class="btn accent block">Save recipe</button>
     </form>`);
 }

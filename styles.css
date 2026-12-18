@@ -424,3 +424,12 @@ main { padding: 6px 20px 30px; }
 .toast { background: var(--ink); border-radius: 14px; font-weight: 500; }
 .note { border-radius: 16px; }
 .ptr { box-shadow: var(--shadow); border: 0; }
+
+/* recipe video */
+.vid { margin: 14px 0 4px; }
+.vid-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 13px; border: 0; border-radius: 16px; background: #111; color: #fff; font: 600 15px/1 Poppins, system-ui, sans-serif; }
+.vid-btn svg { width: 18px; height: 18px; fill: currentColor; }
+.vid-frame { position: relative; width: 100%; max-width: 340px; margin: 0 auto; aspect-ratio: 9 / 16; max-height: 72vh; border-radius: 18px; overflow: hidden; background: #000; }
+.vid-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.vid-foot { text-align: center; margin-top: 8px; }
+.vid-load { text-align: center; padding: 14px; }
