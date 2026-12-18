@@ -1299,6 +1299,9 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'creamy roasted tomato soup': 'https://www.tiktok.com/@foodiligence/video/7700619561606860045',
+  'roasted al pastor tacos with homemade corn tortillas': 'https://www.tiktok.com/@foodiligence/video/7702193378762525966',
+  'sweet and spicy chicken': 'https://www.tiktok.com/@foodiligence/video/7690228794019302669',
   'honey garlic pork belly': 'https://www.tiktok.com/@foodiligence/video/7660544197455285518',
   'texas-style green sauce': 'https://www.tiktok.com/@foodiligence/video/7642451278290865422',
   'pico de gallo': 'https://www.tiktok.com/@jose.elcook/video/7489187738613255455',
