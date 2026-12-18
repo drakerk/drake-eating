@@ -1306,6 +1306,7 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'slow cooker japanese chicken curry': 'https://www.tiktok.com/@kennedychugg/video/7688416120906222878',
   'slow cooker chicken alfredo tortellini soup': 'https://www.tiktok.com/@itsmeghankay/video/7692813001048542495',
   'mongolian style beef udon (dutch oven)': 'https://www.tiktok.com/@superfoodsguy/video/7706660690597088526',
   'cheesy buffalo chicken ranch taquitos': 'https://www.tiktok.com/@aussiefitness/video/7669896447185210632',
