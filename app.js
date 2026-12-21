@@ -1299,6 +1299,10 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'crispy chicken caesar sandwich': 'https://www.instagram.com/reel/DfpoSTWzbOO/',
+  'high-protein bulgogi rice bowl': 'https://www.tiktok.com/@cooklikeimbook/video/7717435180004216094',
+  'taco mac & cheese': 'https://www.tiktok.com/@adamwolfefitness/video/7719937228729847053',
+  'chicken chalupa supremes': 'https://www.tiktok.com/@thezachrocheleau/video/7720823585421413662',
   'creamy roasted tomato soup': 'https://www.tiktok.com/@foodiligence/video/7700619561606860045',
   'roasted al pastor tacos with homemade corn tortillas': 'https://www.tiktok.com/@foodiligence/video/7702193378762525966',
   'sweet and spicy chicken': 'https://www.tiktok.com/@foodiligence/video/7690228794019302669',
