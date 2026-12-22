@@ -1299,6 +1299,7 @@ const K = window.K = {
 let pending = null, curServ = 1;
 // ---------- recipe videos (TikTok / Instagram / Facebook / YouTube) ----------
 const TITLE_VIDEOS = {
+  'easy kalbi (korean short ribs)': 'https://www.tiktok.com/@406bbq/video/7705228479796661535',
   'crispy chicken caesar sandwich': 'https://www.instagram.com/reel/DfpoSTWzbOO/',
   'high-protein bulgogi rice bowl': 'https://www.tiktok.com/@cooklikeimbook/video/7717435180004216094',
   'taco mac & cheese': 'https://www.tiktok.com/@adamwolfefitness/video/7719937228729847053',
