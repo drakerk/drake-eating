@@ -1095,9 +1095,9 @@ const K = window.K = {
   async doText(ev) {
     ev.preventDefault();
     let raw = $('#imp-txt').value.trim();
-    const short = raw.match(/^import:\s*([\w-]+)$/i);
+    const short = raw.replace(/[\s.,!"'“”‘’]+$/g, '').match(/^import\s*[:;]\s*([\w-]+)$/i);
     if (short) {
-      try { raw = await fetchImport(short[1]); }
+      try { raw = await fetchImport(short[1].toLowerCase()); }
       catch { return toast("Couldn't find that import code"); }
     }
     const code = recipeFromCode(raw);
@@ -1655,7 +1655,7 @@ requestAnimationFrame(() => { if (state._scroll) window.scrollTo(0, state._scrol
   catch { toast("That meal link didn't work"); }
 })();
 function hashImport() { // #import=<name> link (e.g. #import=all): adds any shared recipes you don't have yet; titles you already have are skipped
-  const m = location.hash.match(/^#import=([\w-]+)$/); if (!m) return;
+  const m = location.hash.match(/^#import=([\w-]+)$/i); if (!m) return; m[1] = m[1].toLowerCase();
   history.replaceState(null, '', location.pathname + location.search);
   toast('Adding recipes…');
   fetchImport(m[1]).then((raw) => { const code = recipeFromCode(raw); if (Array.isArray(code)) addRecipesBulk(code); else if (code) addRecipesBulk([code]); else toast("That import link didn't work"); })
