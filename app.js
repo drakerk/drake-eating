@@ -541,6 +541,10 @@ function addFoodSheet(mode = 'search') {
     <div id="af">${afBody(mode)}</div>`);
   const inp = $('#af-q'); if (inp) setTimeout(() => inp.focus(), 250);
 }
+// Family recipes show a * after the name
+const FAMILY_TITLES = new Set(["mom's red beans and rice", "mom’s red beans and rice"]);
+const isFamily = (r) => !!(r && (r.family || FAMILY_TITLES.has(String(r.title || '').toLowerCase().trim())));
+const rTitle = (r) => esc(r.title) + (isFamily(r) ? ' *' : '');
 function logRecipeRows(q) {
   const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
   const list = db.recipes.slice().sort((a, b) => a.title.localeCompare(b.title)).filter((r) => {
@@ -549,7 +553,7 @@ function logRecipeRows(q) {
   });
   if (!list.length) return `<li><div class="grow muted">No recipes match “${esc(q)}”</div></li>`;
   return list.map((r) => `
-      <li><div class="grow"><b>${esc(r.title)}</b><span>${macroLine(r.macros)} per serving</span></div><button class="btn sm ghost" onclick="K.logRecipe('${r.id}')">Log</button></li>`).join('');
+      <li><div class="grow"><b>${rTitle(r)}</b><span>${macroLine(r.macros)} per serving</span></div><button class="btn sm ghost" onclick="K.logRecipe('${r.id}')">Log</button></li>`).join('');
 }
 function afBody(mode) {
   const lock = `<div class="note">This one needs the optional Claude key in <b>Settings</b>. For now, the <b>Foods</b> tab covers packaged items and some chain restaurants.</div>`;
@@ -663,7 +667,7 @@ const rCard = (r) => `
   <div class="rcard swipe-row" role="button" tabindex="0" onclick="K.openRecipe('${r.id}')">
     <div class="thumb">${esc((r.title || '?').trim()[0].toUpperCase())}${safeUrl(imgOf(r)) ? `<img src="${safeUrl(imgOf(r))}" alt="" loading="lazy" onerror="this.remove()">` : ''}</div>
     <div class="rc-body"><div class="rc-cat">${esc(catOf(r))}${isLowCarb(r) ? ' · Low carb' : ''}${db.settings.gf && recipeGF(r) === 'gf' ? ' · GF' : ''}</div>
-      <h3>${esc(r.title)}</h3>
+      <h3>${rTitle(r)}</h3>
       <div class="rc-meta">${r.macros?.cal ? `<b>${r.macros.cal | 0}</b> cal · ${r0(r.macros.p)}g protein` : 'No macros yet'}</div></div>
     <button class="rc-add" onclick="event.stopPropagation();K.toList('${r.id}')" aria-label="Add to groceries">+</button>
   </div></div>`;
@@ -751,6 +755,7 @@ function normalizeRecipe(o) {
     macros: o.macros ? { cal: r0(o.macros.cal), p: r1(o.macros.p), c: r1(o.macros.c), f: r1(o.macros.f), fiber: r1(o.macros.fiber) } : null,
     source: o.source || '', image: typeof o.image === 'string' ? o.image : (Array.isArray(o.image) ? (typeof o.image[0] === 'string' ? o.image[0] : o.image[0]?.url || '') : o.image?.url || ''), notes: o.notes || '', created: o.created || Date.now(), category: CATS.includes(o.category) ? o.category : '',
     video: typeof o.video === 'string' ? o.video : '',
+    family: !!o.family,
   });
 }
 
@@ -1199,7 +1204,7 @@ const K = window.K = {
     if (!recipeId) {
       if (!db.recipes.length) { toast('Add a recipe first'); return; }
       openSheet(fmtDay(day), `<ul class="results">${db.recipes.map((r) => `
-        <li><div class="grow"><b>${esc(r.title)}</b><span>${r.macros ? macroLine(r.macros) : 'No macros yet'}</span></div><button class="btn sm ghost" onclick="K.planAdd('${day}','${r.id}')">Add</button></li>`).join('')}</ul>`);
+        <li><div class="grow"><b>${rTitle(r)}</b><span>${r.macros ? macroLine(r.macros) : 'No macros yet'}</span></div><button class="btn sm ghost" onclick="K.planAdd('${day}','${r.id}')">Add</button></li>`).join('')}</ul>`);
       return;
     }
     (db.plan[day] ||= []).push({ id: uid(), recipeId }); save(); closeSheet(); toast(`Planned for ${fmtDay(day, { weekday: 'long' })}`); if (tab === 'plan') render();
@@ -1387,7 +1392,7 @@ function recipeSheet(id, mult = 1, keep) {
       ${photos[r.id] ? `<button class="link small" style="color:var(--ink-3)" onclick="K.removePhoto('${r.id}')">Remove my photo</button>` : ''}
     </div>
     <div class="rhead"><div class="chips"><span class="chip">${esc(catOf(r))}</span>${isLowCarb(r) ? `<span class="chip lc">Low carb · ${r0(netCarbs(r))}g net</span>` : ''}${gfChip(r)}${r.time ? `<span class="chip">${esc(r.time)}</span>` : ''}</div>
-      <h2>${esc(r.title)}</h2>
+      <h2>${rTitle(r)}</h2>
       ${r.source ? `<div class="small muted">${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" style="color:inherit">${esc(new URL(r.source).hostname.replace('www.', ''))}</a>` : esc(r.source)}</div>` : ''}
     </div>
     ${vidOf(r) ? `<div class="vid" id="vid-box"><button class="vid-btn" onclick="K.playVideo('${r.id}')"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Watch the video</button></div>` : ''}
@@ -1466,7 +1471,7 @@ function vPlan() {
     meals.forEach((m) => { tot.n++; });
     return `<div class="day"><div class="dh"><span class="dn ${d === t ? 'today' : ''}">${fmtDay(d, { weekday: 'long' })}</span>
       <button class="link" onclick="K.planAdd('${d}')">+ Add</button></div>
-      ${meals.length ? `<div class="meals">${meals.map((m) => `<div class="meal"><span class="grow" onclick="K.openRecipe('${m.r.id}')">${esc(m.r.title)}${m.r.macros ? `<span class="small muted"> · ${r0(m.r.macros.cal)} cal</span>` : ''}</span><button class="x" onclick="K.planDel('${d}','${m.id}')" aria-label="Remove">×</button></div>`).join('')}</div>` : ''}
+      ${meals.length ? `<div class="meals">${meals.map((m) => `<div class="meal"><span class="grow" onclick="K.openRecipe('${m.r.id}')">${rTitle(m.r)}${m.r.macros ? `<span class="small muted"> · ${r0(m.r.macros.cal)} cal</span>` : ''}</span><button class="x" onclick="K.planDel('${d}','${m.id}')" aria-label="Remove">×</button></div>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
   return `
