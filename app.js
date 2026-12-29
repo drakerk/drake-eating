@@ -1659,6 +1659,32 @@ requestAnimationFrame(() => { if (state._scroll) window.scrollTo(0, state._scrol
   try { openSheet('Log food', mealPreview(decodeMeal(decodeURIComponent(m[1])))); }
   catch { toast("That meal link didn't work"); }
 })();
+
+// Auto-sync: new shared recipes (imports/*.json) show up on their own. Each title is offered once,
+// so anything you delete stays deleted. On the very first sync only the family recipes are added.
+async function autoSync() {
+  try {
+    const ix = await fetch('imports/index.json', { cache: 'no-store' }); if (!ix.ok) return;
+    const files = await ix.json();
+    const lists = await Promise.all(files.map((f) => fetch(`imports/${f}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).then((x) => ({ f, x: Array.isArray(x) ? x : [x] })).catch(() => ({ f, x: [] }))));
+    const key = (t) => String(t || '').trim().toLowerCase();
+    const first = !Array.isArray(db.seenImports);
+    const seen = new Set(first ? [] : db.seenImports);
+    if (first) lists.forEach(({ f, x }) => { if (f !== 'family.json') x.forEach((o) => seen.add(key(o.title))); });
+    const have = new Set(db.recipes.map((r) => key(r.title)));
+    const add = [];
+    lists.forEach(({ x }) => x.forEach((o) => {
+      const k = key(o.title); if (!k || seen.has(k)) return; seen.add(k);
+      if (have.has(k) || !Array.isArray(o.ingredients)) return;
+      const r = normalizeRecipe(o); r.id = uid(); r.created = Date.now() + add.length; add.push(r); have.add(k);
+    }));
+    db.seenImports = [...seen];
+    if (add.length) db.recipes.push(...add);
+    save();
+    if (add.length) { render(); toast(`Added ${add.length} new recipe${add.length === 1 ? '' : 's'}`); }
+  } catch {}
+}
+setTimeout(autoSync, 800);
 function hashImport() { // #import=<name> link (e.g. #import=all): adds any shared recipes you don't have yet; titles you already have are skipped
   const m = location.hash.match(/^#import=([\w-]+)$/i); if (!m) return; m[1] = m[1].toLowerCase();
   history.replaceState(null, '', location.pathname + location.search);
